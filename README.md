@@ -221,7 +221,3 @@ python -m http.server 3000
 | `DEBUG`                       | —           | SQLAlchemy echo (def: false) |
 
 ---
-
-## Лицензия
-
-MIT
