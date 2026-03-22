@@ -1,0 +1,69 @@
+from pathlib import Path
+from typing import Optional
+from urllib.parse import quote_plus
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    APP_NAME: str = "Saturn"
+    APP_VERSION: str = "0.1.0"
+    DEBUG: bool = False
+
+    SECRET_KEY: str = "change-me-in-production-min-32-chars-long"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+
+    ANTHROPIC_API_KEY: Optional[str] = None
+    FRONTEND_URL: str = "http://localhost"
+    FRONTEND_EXTRA_ORIGINS: str = ""
+    REDIS_URL: str = "redis://redis:6379"
+
+    DATABASE_URL: Optional[str] = None
+    POSTGRES_USER: str = "saturn"
+    POSTGRES_PASSWORD: str = "saturnpass"
+    POSTGRES_HOST: str = "localhost"
+    POSTGRES_PORT: int = 5432
+    POSTGRES_DB: str = "saturn_db"
+
+    model_config = SettingsConfigDict(
+        env_file=(PROJECT_ROOT / ".env", BACKEND_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def database_url(self) -> str:
+        if self.DATABASE_URL:
+            return self.DATABASE_URL
+
+        return (
+            "postgresql+asyncpg://"
+            f"{quote_plus(self.POSTGRES_USER)}:{quote_plus(self.POSTGRES_PASSWORD)}"
+            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
+    @property
+    def cors_origins(self) -> list[str]:
+        base_origins = [
+            self.FRONTEND_URL,
+            "http://localhost",
+            "http://localhost:80",
+            "http://localhost:3000",
+            "http://127.0.0.1",
+            "http://127.0.0.1:3000",
+        ]
+        extra_origins = [
+            origin.strip()
+            for origin in self.FRONTEND_EXTRA_ORIGINS.split(",")
+            if origin.strip()
+        ]
+        return list(dict.fromkeys(base_origins + extra_origins))
+
+
+settings = Settings()

@@ -1,0 +1,79 @@
+from datetime import datetime, timezone
+from typing import Optional
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.database import Base
+
+
+class CollabSession(Base):
+    __tablename__ = "collab_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    title: Mapped[Optional[str]] = mapped_column(String(300), default="Untitled")
+    content: Mapped[str] = mapped_column(Text, default="")
+    owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+
+    # AI metadata
+    ai_model: Mapped[str] = mapped_column(String(100), default="claude-sonnet-4-20250514")
+    human_chars: Mapped[int] = mapped_column(Integer, default=0)
+    ai_chars: Mapped[int] = mapped_column(Integer, default=0)
+
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    owner: Mapped["User"] = relationship("User", foreign_keys=[owner_id])
+    participants: Mapped[list["CollabSessionParticipant"]] = relationship(
+        "CollabSessionParticipant",
+        back_populates="session",
+        cascade="all, delete-orphan",
+    )
+    history: Mapped[list["CollabMessage"]] = relationship(
+        "CollabMessage",
+        back_populates="session",
+        order_by="CollabMessage.created_at",
+        cascade="all, delete-orphan",
+    )
+
+
+class CollabSessionParticipant(Base):
+    __tablename__ = "collab_participants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("collab_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    session: Mapped["CollabSession"] = relationship("CollabSession", back_populates="participants")
+    user: Mapped["User"] = relationship("User", back_populates="collab_sessions")
+
+
+class CollabMessage(Base):
+    __tablename__ = "collab_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("collab_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(String(20))  # "user" | "assistant"
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    session: Mapped["CollabSession"] = relationship("CollabSession", back_populates="history")
