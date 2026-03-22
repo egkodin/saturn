@@ -27,8 +27,8 @@
 ### 1. Клонируй и настрой окружение
 
 ```bash
-git clone <repo>
-cd saturn
+git clone <repo-url> saturn-project
+cd saturn-project
 cp .env.example .env
 ```
 
@@ -48,6 +48,27 @@ docker compose up --build
 ```
 
 Готово! Открой **http://localhost**
+
+---
+
+## Совместная работа и синхронизация
+
+- Храни код в git-репозитории и работай через ветки.
+- На другом компьютере или у товарища достаточно сделать `git clone`, настроить свой `.env` и запустить `docker compose up --build`.
+- Не коммить секреты и локальные артефакты: `.env`, `.venv`, `.pycache`, SQL-дампы и логи должны быть исключены через `.gitignore`.
+
+Базовый цикл синхронизации:
+
+```bash
+git checkout main
+git pull
+
+# работа в своей ветке
+git checkout -b feature/my-change
+git add .
+git commit -m "Describe change"
+git push -u origin feature/my-change
+```
 
 ---
 
@@ -172,7 +193,10 @@ pip install -r requirements.txt
 # Настрой в ../.env либо DATABASE_URL, либо POSTGRES_HOST/PORT/USER/PASSWORD/DB
 uvicorn app.main:app --reload --port 8000
 
-# Frontend — просто открой файлы через любой статик-сервер
+# Frontend
+# Для полного UX и корректных маршрутов /login, /feed, /chat, /editor
+# рекомендован запуск через Docker + nginx.
+# Простой статик-сервер подходит только для отладки отдельных файлов.
 cd frontend
 python -m http.server 3000
 ```
