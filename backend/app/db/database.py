@@ -3,6 +3,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import text
 
 from app.core.config import settings
 
@@ -72,6 +73,9 @@ async def create_tables():
             engine = get_engine()
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+                await conn.execute(
+                    text("UPDATE users SET account_type = 'human' WHERE account_type::text = 'hybrid'")
+                )
             print("[Saturn] ✓ DB connected and tables created!", flush=True)
             return
         except Exception as e:

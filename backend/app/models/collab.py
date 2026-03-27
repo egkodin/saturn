@@ -13,12 +13,9 @@ class CollabSession(Base):
     title: Mapped[Optional[str]] = mapped_column(String(300), default="Untitled")
     content: Mapped[str] = mapped_column(Text, default="")
     owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
-
-    # AI metadata
     ai_model: Mapped[str] = mapped_column(String(100), default="claude-sonnet-4-20250514")
     human_chars: Mapped[int] = mapped_column(Integer, default=0)
     ai_chars: Mapped[int] = mapped_column(Integer, default=0)
-
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
@@ -70,7 +67,7 @@ class CollabMessage(Base):
         ForeignKey("collab_sessions.id", ondelete="CASCADE"),
         nullable=False,
     )
-    role: Mapped[str] = mapped_column(String(20))  # "user" | "assistant"
+    role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)

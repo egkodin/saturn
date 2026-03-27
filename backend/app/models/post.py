@@ -16,8 +16,8 @@ class Post(Base):
 
     # AI contribution metadata
     ai_assisted: Mapped[bool] = mapped_column(Boolean, default=False)
-    human_contribution: Mapped[Optional[int]] = mapped_column(Integer)   # percentage 0-100
-    ai_contribution: Mapped[Optional[int]] = mapped_column(Integer)      # percentage 0-100
+    human_contribution: Mapped[Optional[int]] = mapped_column(Integer)
+    ai_contribution: Mapped[Optional[int]] = mapped_column(Integer)
     ai_model: Mapped[Optional[str]] = mapped_column(String(100))
 
     likes: Mapped[int] = mapped_column(Integer, default=0)

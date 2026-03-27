@@ -9,7 +9,6 @@ class UserRegister(BaseModel):
     email: EmailStr
     password: str
     display_name: Optional[str] = None
-    account_type: AccountType = AccountType.human
 
     @field_validator("username")
     @classmethod

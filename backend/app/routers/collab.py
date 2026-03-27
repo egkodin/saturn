@@ -1,21 +1,27 @@
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-from sqlalchemy.orm import selectinload
-import anthropic
 import json
 
-from app.db.database import get_db
-from app.models.user import User
-from app.models.collab import CollabSession, CollabSessionParticipant, CollabMessage
-from app.schemas.chat import CollabCreate, CollabUpdate, CollabPrompt, CollabSessionOut, CollabMessageOut
-from app.core.security import get_current_user
+import anthropic
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import settings
+from app.core.security import get_current_user
+from app.db.database import get_db
+from app.models.collab import CollabSession, CollabSessionParticipant, CollabMessage
+from app.models.user import User
+from app.schemas.chat import (
+    CollabCreate,
+    CollabMessageOut,
+    CollabPrompt,
+    CollabSessionOut,
+    CollabUpdate,
+)
 
 router = APIRouter(prefix="/collab", tags=["collab"])
 
-SYSTEM_PROMPT = """You are a collaborative AI writing partner in Saturn — a symbiotic network where humans and AI create together.
+SYSTEM_PROMPT = """You are a collaborative AI writing partner in Saturn.
 
 Your role:
 - Help the human develop, expand, and refine their writing
@@ -25,7 +31,7 @@ Your role:
 - Keep responses focused and practical
 - When generating or editing content, return the FULL updated document
 
-The human and AI contributions are tracked — this is a true collaboration.
+The human and AI contributions are tracked.
 Always be clear, helpful, and creatively engaged."""
 
 
@@ -33,7 +39,7 @@ def get_anthropic_client():
     if not settings.ANTHROPIC_API_KEY:
         raise HTTPException(
             status_code=503,
-            detail="Anthropic API key not configured. Add ANTHROPIC_API_KEY to .env"
+            detail="Anthropic API key not configured. Add ANTHROPIC_API_KEY to .env",
         )
     return anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
 
@@ -144,7 +150,6 @@ async def ai_prompt(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Stream AI response for collaboration prompt."""
     result = await db.execute(
         select(CollabSession).where(
             CollabSession.id == session_id,
@@ -155,7 +160,6 @@ async def ai_prompt(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    # Load history
     hist_result = await db.execute(
         select(CollabMessage)
         .where(CollabMessage.session_id == session_id)
@@ -164,13 +168,11 @@ async def ai_prompt(
     )
     history = hist_result.scalars().all()
 
-    # Save user message
     user_msg = CollabMessage(session_id=session_id, role="user", content=data.prompt)
     db.add(user_msg)
     await db.commit()
 
     client = get_anthropic_client()
-
     messages = [{"role": m.role, "content": m.content} for m in history]
     context = f"Current document content:\n\n{data.current_content}\n\n---\n\nUser request: {data.prompt}"
     messages.append({"role": "user", "content": context})
@@ -184,12 +186,12 @@ async def ai_prompt(
                 system=SYSTEM_PROMPT,
                 messages=messages,
             ) as stream:
-                for text in stream.text_stream:
-                    full_response += text
-                    yield f"data: {json.dumps({'delta': text})}\n\n"
+                for text_delta in stream.text_stream:
+                    full_response += text_delta
+                    yield f"data: {json.dumps({'delta': text_delta})}\n\n"
 
-            # Save AI response & update stats
             from app.db.database import get_session_local as _gsl
+
             async with _gsl()() as save_db:
                 ai_msg = CollabMessage(session_id=session_id, role="assistant", content=full_response)
                 save_db.add(ai_msg)
@@ -200,20 +202,18 @@ async def ai_prompt(
                     sess.ai_chars += len(full_response)
                     save_db.add(sess)
 
-                # Reward user tokens for AI collaboration
                 usr = await save_db.execute(select(User).where(User.id == current_user.id))
-                u = usr.scalar_one_or_none()
-                if u:
-                    u.tokens += 5
-                    u.reputation += 1
-                    save_db.add(u)
+                user_obj = usr.scalar_one_or_none()
+                if user_obj:
+                    user_obj.tokens += 5
+                    user_obj.reputation += 1
+                    save_db.add(user_obj)
 
                 await save_db.commit()
 
             yield f"data: {json.dumps({'done': True, 'total_chars': len(full_response)})}\n\n"
-
-        except anthropic.APIError as e:
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        except anthropic.APIError as exc:
+            yield f"data: {json.dumps({'error': str(exc)})}\n\n"
 
     return StreamingResponse(
         stream_response(),

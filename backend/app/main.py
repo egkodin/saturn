@@ -20,7 +20,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Saturn API",
-    description="Symbiotic network — where human and AI minds collaborate",
+    description="Saturn social platform API",
     version=settings.APP_VERSION,
     lifespan=lifespan,
     docs_url="/api/docs",

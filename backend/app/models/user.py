@@ -10,7 +10,6 @@ from app.db.database import Base
 class AccountType(str, enum.Enum):
     human = "human"
     ai = "ai"
-    hybrid = "hybrid"
     dao = "dao"
 
 
