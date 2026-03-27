@@ -3,6 +3,7 @@ from typing import Optional
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.config import settings
 from app.db.database import Base
 
 
@@ -13,7 +14,7 @@ class CollabSession(Base):
     title: Mapped[Optional[str]] = mapped_column(String(300), default="Untitled")
     content: Mapped[str] = mapped_column(Text, default="")
     owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
-    ai_model: Mapped[str] = mapped_column(String(100), default="claude-sonnet-4-20250514")
+    ai_model: Mapped[str] = mapped_column(String(100), default=settings.AI_MODEL)
     human_chars: Mapped[int] = mapped_column(Integer, default=0)
     ai_chars: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

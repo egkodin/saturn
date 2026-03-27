@@ -1,8 +1,8 @@
 import json
 
-import anthropic
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,13 +35,68 @@ The human and AI contributions are tracked.
 Always be clear, helpful, and creatively engaged."""
 
 
-def get_anthropic_client():
-    if not settings.ANTHROPIC_API_KEY:
+def get_ai_request_headers() -> dict[str, str]:
+    if settings.AI_PROVIDER != "openrouter":
         raise HTTPException(
             status_code=503,
-            detail="Anthropic API key not configured. Add ANTHROPIC_API_KEY to .env",
+            detail=f"Unsupported AI provider: {settings.AI_PROVIDER}",
         )
-    return anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+    if not settings.AI_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="AI provider key not configured. Add AI_API_KEY to .env",
+        )
+    return {
+        "Authorization": f"Bearer {settings.AI_API_KEY}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": settings.AI_SITE_URL,
+        "X-Title": settings.AI_APP_NAME,
+    }
+
+
+async def stream_openrouter_text(messages: list[dict[str, str]]):
+    payload = {
+        "model": settings.AI_MODEL,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            *messages,
+        ],
+        "stream": True,
+        "max_tokens": 2048,
+    }
+    timeout = httpx.Timeout(connect=20.0, read=120.0, write=20.0, pool=20.0)
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        async with client.stream(
+            "POST",
+            settings.AI_BASE_URL,
+            headers=get_ai_request_headers(),
+            json=payload,
+        ) as response:
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                detail = exc.response.text
+                try:
+                    data = exc.response.json()
+                    detail = data.get("error", {}).get("message") or data.get("message") or detail
+                except ValueError:
+                    pass
+                raise RuntimeError(detail or "AI provider request failed") from exc
+
+            async for line in response.aiter_lines():
+                if not line or not line.startswith("data: "):
+                    continue
+                raw_event = line[6:].strip()
+                if raw_event == "[DONE]":
+                    break
+                try:
+                    event = json.loads(raw_event)
+                except json.JSONDecodeError:
+                    continue
+                delta = event.get("choices", [{}])[0].get("delta", {}).get("content")
+                if delta:
+                    yield delta
 
 
 @router.post("/sessions", response_model=CollabSessionOut, status_code=201)
@@ -172,7 +227,6 @@ async def ai_prompt(
     db.add(user_msg)
     await db.commit()
 
-    client = get_anthropic_client()
     messages = [{"role": m.role, "content": m.content} for m in history]
     context = f"Current document content:\n\n{data.current_content}\n\n---\n\nUser request: {data.prompt}"
     messages.append({"role": "user", "content": context})
@@ -180,15 +234,9 @@ async def ai_prompt(
     async def stream_response():
         full_response = ""
         try:
-            with client.messages.stream(
-                model="claude-sonnet-4-20250514",
-                max_tokens=2048,
-                system=SYSTEM_PROMPT,
-                messages=messages,
-            ) as stream:
-                for text_delta in stream.text_stream:
-                    full_response += text_delta
-                    yield f"data: {json.dumps({'delta': text_delta})}\n\n"
+            async for text_delta in stream_openrouter_text(messages):
+                full_response += text_delta
+                yield f"data: {json.dumps({'delta': text_delta})}\n\n"
 
             from app.db.database import get_session_local as _gsl
 
@@ -212,7 +260,7 @@ async def ai_prompt(
                 await save_db.commit()
 
             yield f"data: {json.dumps({'done': True, 'total_chars': len(full_response)})}\n\n"
-        except anthropic.APIError as exc:
+        except (HTTPException, httpx.HTTPError, RuntimeError) as exc:
             yield f"data: {json.dumps({'error': str(exc)})}\n\n"
 
     return StreamingResponse(
