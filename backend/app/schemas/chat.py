@@ -31,8 +31,6 @@ class RoomOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# ── Collab ───────────────────────────────────────────────────────────────────
-
 class CollabCreate(BaseModel):
     title: Optional[str] = "Untitled"
 

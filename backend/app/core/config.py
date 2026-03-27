@@ -19,7 +19,12 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
-    ANTHROPIC_API_KEY: Optional[str] = None
+    AI_PROVIDER: str = "openrouter"
+    AI_API_KEY: Optional[str] = None
+    AI_MODEL: str = "openai/gpt-4o-mini"
+    AI_BASE_URL: str = "https://openrouter.ai/api/v1/chat/completions"
+    AI_SITE_URL: str = "http://localhost"
+    AI_APP_NAME: str = "Saturn"
     FRONTEND_URL: str = "http://localhost"
     FRONTEND_EXTRA_ORIGINS: str = ""
     REDIS_URL: str = "redis://redis:6379"

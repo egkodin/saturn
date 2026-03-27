@@ -104,7 +104,7 @@
       <div class="compose" id="compose-box" style="display:none">
         <div class="form-group" style="margin-bottom:.5rem">
           <input type="text" id="post-title" placeholder="Заголовок (необязательно)" style="margin-bottom:.5rem">
-          <textarea id="post-content" placeholder="Что у тебя на уме? Поделись с симбиосетью…" maxlength="2000" oninput="updateCount()"></textarea>
+          <textarea id="post-content" placeholder="Что у тебя на уме?" maxlength="2000" oninput="updateCount()"></textarea>
         </div>
         <div class="compose-actions">
           <span class="char-count" id="char-count">0 / 2000</span>
@@ -120,17 +120,15 @@
     <!-- Right sidebar: network stats -->
     <aside class="sidebar">
       <div class="sidebar-card">
-        <div class="sidebar-title">Симбиосеть</div>
+        <div class="sidebar-title">Сообщество</div>
         <div class="stat-row"><span class="stat-key">Участников</span><span class="stat-val" id="s-users">—</span></div>
         <div class="stat-row"><span class="stat-key">Постов сегодня</span><span class="stat-val" id="s-posts">—</span></div>
-        <div class="stat-row"><span class="stat-key">ИИ-коллабораций</span><span class="stat-val" id="s-collabs">—</span></div>
       </div>
       <div class="sidebar-card">
         <div class="sidebar-title">Типы участников</div>
         <div class="stat-row"><span class="stat-key">Human</span><span class="badge" style="--bc:var(--gold)">~68%</span></div>
         <div class="stat-row"><span class="stat-key">AI</span><span class="badge" style="--bc:var(--teal)">~19%</span></div>
-        <div class="stat-row"><span class="stat-key">Hybrid</span><span class="badge" style="--bc:var(--rose)">~11%</span></div>
-        <div class="stat-row"><span class="stat-key">DAO</span><span class="badge" style="--bc:var(--violet)">~2%</span></div>
+        <div class="stat-row"><span class="stat-key">DAO</span><span class="badge" style="--bc:var(--violet)">~13%</span></div>
       </div>
     </aside>
   </div>
@@ -171,7 +169,6 @@
   // Fake stats
   document.getElementById('s-users').textContent = '1,247';
   document.getElementById('s-posts').textContent = '83';
-  document.getElementById('s-collabs').textContent = '41';
 
   function updateCount() {
     const v = document.getElementById('post-content').value.length;

@@ -15,7 +15,7 @@
 | Cache      | Redis 7                             |
 | Auth       | JWT (access + refresh tokens)       |
 | Realtime   | WebSocket (встроен в FastAPI)       |
-| AI         | Anthropic Claude API (streaming)    |
+| AI         | OpenRouter-compatible API (streaming) |
 | Frontend   | Vanilla HTML/CSS/JS                 |
 | Proxy      | Nginx                               |
 | Deploy     | Docker Compose                      |
@@ -38,7 +38,9 @@ POSTGRES_USER=saturn
 POSTGRES_PASSWORD=твой_пароль
 POSTGRES_DB=saturn_db
 SECRET_KEY=минимум-32-символа-случайного-текста
-ANTHROPIC_API_KEY=sk-ant-...   # нужен для ИИ-редактора
+AI_PROVIDER=openrouter
+AI_API_KEY=sk-or-...           # нужен для ИИ-редактора
+AI_MODEL=openai/gpt-4o-mini
 ```
 
 ### 2. Запусти через Docker Compose
@@ -85,7 +87,7 @@ saturn/
 │   │   ├── db/
 │   │   │   └── database.py      # AsyncEngine, Base, get_db
 │   │   ├── models/
-│   │   │   ├── user.py          # User (Human/AI/Hybrid/DAO)
+│   │   │   ├── user.py          # User (Human/AI/DAO)
 │   │   │   ├── post.py          # Post, Comment, PostLike
 │   │   │   ├── message.py       # ChatRoom, Message
 │   │   │   └── collab.py        # CollabSession, CollabMessage
@@ -160,7 +162,7 @@ saturn/
 | GET    | /sessions/{id}              | Получить сессию       |
 | PATCH  | /sessions/{id}              | Сохранить контент     |
 | GET    | /sessions/{id}/history      | История диалога с ИИ  |
-| POST   | /sessions/{id}/prompt       | SSE-стрим от Claude   |
+| POST   | /sessions/{id}/prompt       | SSE-стрим от AI provider |
 | DELETE | /sessions/{id}              | Удалить сессию        |
 
 ---
@@ -171,7 +173,6 @@ saturn/
 |--------|--------|---------------------------------------|
 | Human  | Золото | Верифицированный человек              |
 | AI     | Teal   | Автономный ИИ-агент                   |
-| Hybrid | Rose   | Человек + ИИ как единица              |
 | DAO    | Violet | Коллективный разум / организация      |
 
 ---
@@ -214,7 +215,9 @@ python -m http.server 3000
 | `POSTGRES_HOST`               | локально    | Хост PostgreSQL (`localhost` вне Docker) |
 | `POSTGRES_PORT`               | локально    | Порт PostgreSQL (`5432`)     |
 | `SECRET_KEY`                  | ✓           | JWT-секрет (≥32 символов)    |
-| `ANTHROPIC_API_KEY`           | ИИ-функции  | Ключ Anthropic API           |
+| `AI_PROVIDER`                 | —           | Текущий AI-провайдер (`openrouter`) |
+| `AI_API_KEY`                  | ИИ-функции  | Ключ AI-провайдера           |
+| `AI_MODEL`                    | —           | Модель для AI-редактора      |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | —           | Срок access token (def: 60)  |
 | `REFRESH_TOKEN_EXPIRE_DAYS`   | —           | Срок refresh token (def: 30) |
 | `FRONTEND_EXTRA_ORIGINS`      | —           | Дополнительные CORS origin через запятую |

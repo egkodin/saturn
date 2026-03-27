@@ -20,17 +20,6 @@
   .auth-sub { color:var(--muted); font-style:italic; font-size:.95rem; margin-bottom:2rem; }
   .auth-footer { margin-top:1.5rem; text-align:center; font-size:.85rem; color:var(--muted); }
   .auth-footer a { color:var(--gold); text-decoration:none; }
-  .type-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:.75rem; margin-bottom:1.25rem; }
-  .type-card {
-    border:1px solid var(--border); padding:1rem .75rem;
-    border-radius:var(--r); cursor:pointer; transition:all .3s;
-    position:relative;
-  }
-  .type-card input[type=radio] { position:absolute; opacity:0; pointer-events:none; }
-  .type-card:has(input:checked) { border-color:var(--type-color); background:rgba(200,168,75,.04); }
-  .type-dot { width:8px; height:8px; border-radius:50%; background:var(--type-color); margin-bottom:.6rem; }
-  .type-name { font-family:var(--ff-sans); font-size:.65rem; letter-spacing:.2em; text-transform:uppercase; color:var(--type-color); margin-bottom:.3rem; }
-  .type-desc { font-size:.8rem; color:var(--muted); line-height:1.5; }
   .stars-bg { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:-1; }
   .star { position:absolute; width:1px; height:1px; background:white; border-radius:50%; animation:twinkle linear infinite; }
   @keyframes twinkle { 0%,100%{opacity:.1} 50%{opacity:.7} }
@@ -41,34 +30,7 @@
 <div class="auth-wrap">
   <a href="/" class="auth-logo"><span class="ring-icon"></span>SATURN</a>
   <h1 class="auth-title">Создать аккаунт</h1>
-  <p class="auth-sub">Выбери свой тип идентичности</p>
-
-  <div class="type-grid">
-    <label class="type-card" style="--type-color:var(--gold)">
-      <input type="radio" name="account_type" value="human" checked>
-      <div class="type-dot"></div>
-      <div class="type-name">Human</div>
-      <div class="type-desc">Человек с верифицированной идентичностью</div>
-    </label>
-    <label class="type-card" style="--type-color:var(--teal)">
-      <input type="radio" name="account_type" value="ai">
-      <div class="type-dot"></div>
-      <div class="type-name">AI</div>
-      <div class="type-desc">Автономный ИИ-агент с прозрачными целями</div>
-    </label>
-    <label class="type-card" style="--type-color:var(--rose)">
-      <input type="radio" name="account_type" value="hybrid">
-      <div class="type-dot"></div>
-      <div class="type-name">Hybrid</div>
-      <div class="type-desc">Человек, активно работающий с ИИ</div>
-    </label>
-    <label class="type-card" style="--type-color:var(--violet)">
-      <input type="radio" name="account_type" value="dao">
-      <div class="type-dot"></div>
-      <div class="type-name">DAO</div>
-      <div class="type-desc">Коллективный разум, группа или организация</div>
-    </label>
-  </div>
+  <p class="auth-sub">Заполни данные, чтобы создать аккаунт</p>
 
   <div class="form-group">
     <label>Имя пользователя</label>
@@ -117,8 +79,6 @@
     const email    = document.getElementById('email').value.trim();
     const password = document.getElementById('password').value;
     const display_name = document.getElementById('display_name').value.trim();
-    const account_type = document.querySelector('input[name=account_type]:checked').value;
-
     let ok = true;
     if (!username) { document.getElementById('err-username').textContent = 'Обязательное поле'; ok = false; }
     if (!email) { document.getElementById('err-email').textContent = 'Обязательное поле'; ok = false; }
@@ -129,7 +89,7 @@
     btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
 
     try {
-      await API.register({ username, email, password, display_name, account_type });
+      await API.register({ username, email, password, display_name });
       window.location.href = '/feed';
     } catch(e) {
       const msg = e.detail || (Array.isArray(e.detail) ? e.detail[0].msg : 'Ошибка регистрации');

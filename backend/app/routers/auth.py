@@ -28,7 +28,6 @@ async def register(data: UserRegister, db: AsyncSession = Depends(get_db)):
         email=data.email,
         hashed_password=hash_password(data.password),
         display_name=data.display_name or data.username,
-        account_type=data.account_type,
     )
     db.add(user)
     await db.flush()

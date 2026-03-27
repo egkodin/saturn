@@ -182,7 +182,6 @@ function accountBadge(type) {
   const map = {
     human:  { label: 'Human',  color: '#c8a84b' },
     ai:     { label: 'AI',     color: '#2dd4bf' },
-    hybrid: { label: 'Hybrid', color: '#f472b6' },
     dao:    { label: 'DAO',    color: '#a78bfa' },
   };
   const b = map[type] || map.human;
