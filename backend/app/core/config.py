@@ -1,7 +1,8 @@
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import quote_plus
 
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,12 +13,20 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 class Settings(BaseSettings):
     APP_NAME: str = "Saturn"
     APP_VERSION: str = "0.1.0"
+    APP_ENV: Literal["development", "test", "production"] = "development"
     DEBUG: bool = False
+    LOG_LEVEL: str = "INFO"
+    LOG_DIR: str = "logs"
 
     SECRET_KEY: str = "change-me-in-production-min-32-chars-long"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    ACCESS_COOKIE_NAME: str = "saturn_access"
+    REFRESH_COOKIE_NAME: str = "saturn_refresh"
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
+    COOKIE_DOMAIN: Optional[str] = None
 
     AI_PROVIDER: str = "openrouter"
     AI_API_KEY: Optional[str] = None
@@ -69,6 +78,25 @@ class Settings(BaseSettings):
             if origin.strip()
         ]
         return list(dict.fromkeys(base_origins + extra_origins))
+
+    @property
+    def logs_path(self) -> Path:
+        return PROJECT_ROOT / self.LOG_DIR
+
+    @field_validator("LOG_LEVEL")
+    @classmethod
+    def normalize_log_level(cls, value: str) -> str:
+        return value.upper()
+
+    @model_validator(mode="after")
+    def validate_security(self) -> "Settings":
+        insecure_secret = self.SECRET_KEY == "change-me-in-production-min-32-chars-long"
+        if self.APP_ENV == "production":
+            if insecure_secret or len(self.SECRET_KEY) < 32:
+                raise ValueError("SECRET_KEY must be set to a strong value in production")
+            if self.COOKIE_SAMESITE == "none" and not self.COOKIE_SECURE:
+                raise ValueError("COOKIE_SECURE must be enabled when COOKIE_SAMESITE is 'none'")
+        return self
 
 
 settings = Settings()

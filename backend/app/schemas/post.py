@@ -1,12 +1,14 @@
-from pydantic import BaseModel, Field
-from typing import Optional
 from datetime import datetime
+from typing import Optional
+
+from pydantic import BaseModel, Field
+
 from app.schemas.auth import UserPublic
 
 
 class PostCreate(BaseModel):
     title: Optional[str] = None
-    content: str
+    content: str = Field(min_length=1, max_length=4000)
     ai_assisted: bool = False
     human_contribution: Optional[int] = Field(default=None, ge=0, le=100)
     ai_contribution: Optional[int] = Field(default=None, ge=0, le=100)
@@ -15,11 +17,11 @@ class PostCreate(BaseModel):
 
 class PostUpdate(BaseModel):
     title: Optional[str] = None
-    content: Optional[str] = None
+    content: Optional[str] = Field(default=None, min_length=1, max_length=4000)
 
 
 class CommentCreate(BaseModel):
-    content: str
+    content: str = Field(min_length=1, max_length=1000)
 
 
 class CommentOut(BaseModel):
@@ -41,6 +43,8 @@ class PostOut(BaseModel):
     ai_contribution: Optional[int]
     ai_model: Optional[str]
     likes: int
+    liked_by_me: bool = False
+    comments_count: int = 0
     created_at: datetime
     updated_at: datetime
 

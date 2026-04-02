@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import Text, Integer, ForeignKey, DateTime, Boolean, String
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
@@ -22,6 +23,7 @@ class ChatRoom(Base):
 
 class ChatRoomMember(Base):
     __tablename__ = "chat_room_members"
+    __table_args__ = (UniqueConstraint("room_id", "user_id", name="uq_chat_room_members_room_user"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     room_id: Mapped[int] = mapped_column(Integer, ForeignKey("chat_rooms.id"), nullable=False)

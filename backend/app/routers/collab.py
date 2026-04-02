@@ -1,15 +1,22 @@
+import asyncio
 import json
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.security import get_current_user
-from app.db.database import get_db
-from app.models.collab import CollabSession, CollabSessionParticipant, CollabMessage
+from app.db.database import get_db, get_session_local
+from app.models.collab import (
+    CollabDocumentVersion,
+    CollabMessage,
+    CollabSession,
+    CollabSessionParticipant,
+)
 from app.models.user import User
 from app.schemas.chat import (
     CollabCreate,
@@ -17,9 +24,12 @@ from app.schemas.chat import (
     CollabPrompt,
     CollabSessionOut,
     CollabUpdate,
+    CollabVersionOut,
 )
+from app.services.collab import estimate_inserted_chars, save_session_version
 
 router = APIRouter(prefix="/collab", tags=["collab"])
+logger = get_logger(__name__)
 
 SYSTEM_PROMPT = """You are a collaborative AI writing partner in Saturn.
 
@@ -57,46 +67,58 @@ def get_ai_request_headers() -> dict[str, str]:
 async def stream_openrouter_text(messages: list[dict[str, str]]):
     payload = {
         "model": settings.AI_MODEL,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            *messages,
-        ],
+        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
         "stream": True,
         "max_tokens": 2048,
     }
     timeout = httpx.Timeout(connect=20.0, read=120.0, write=20.0, pool=20.0)
+    last_error = "AI provider request failed"
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream(
-            "POST",
-            settings.AI_BASE_URL,
-            headers=get_ai_request_headers(),
-            json=payload,
-        ) as response:
-            try:
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                detail = exc.response.text
-                try:
-                    data = exc.response.json()
-                    detail = data.get("error", {}).get("message") or data.get("message") or detail
-                except ValueError:
-                    pass
-                raise RuntimeError(detail or "AI provider request failed") from exc
+    for attempt in range(1, 4):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream(
+                    "POST",
+                    settings.AI_BASE_URL,
+                    headers=get_ai_request_headers(),
+                    json=payload,
+                ) as response:
+                    try:
+                        response.raise_for_status()
+                    except httpx.HTTPStatusError as exc:
+                        detail = exc.response.text
+                        try:
+                            data = exc.response.json()
+                            detail = data.get("error", {}).get("message") or data.get("message") or detail
+                        except ValueError:
+                            pass
+                        last_error = detail or last_error
+                        retryable = exc.response.status_code in {408, 409, 429, 500, 502, 503, 504}
+                        if retryable and attempt < 3:
+                            await asyncio.sleep(2 ** (attempt - 1))
+                            continue
+                        raise RuntimeError(last_error) from exc
 
-            async for line in response.aiter_lines():
-                if not line or not line.startswith("data: "):
-                    continue
-                raw_event = line[6:].strip()
-                if raw_event == "[DONE]":
-                    break
-                try:
-                    event = json.loads(raw_event)
-                except json.JSONDecodeError:
-                    continue
-                delta = event.get("choices", [{}])[0].get("delta", {}).get("content")
-                if delta:
-                    yield delta
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data: "):
+                            continue
+                        raw_event = line[6:].strip()
+                        if raw_event == "[DONE]":
+                            return
+                        try:
+                            event = json.loads(raw_event)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = event.get("choices", [{}])[0].get("delta", {}).get("content")
+                        if delta:
+                            yield delta
+                    return
+        except httpx.HTTPError as exc:
+            last_error = str(exc)
+            logger.warning("AI request attempt %s failed: %s", attempt, exc)
+            if attempt == 3:
+                raise RuntimeError(last_error) from exc
+            await asyncio.sleep(2 ** (attempt - 1))
 
 
 @router.post("/sessions", response_model=CollabSessionOut, status_code=201)
@@ -105,11 +127,12 @@ async def create_session(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    session = CollabSession(title=data.title, owner_id=current_user.id)
+    session = CollabSession(title=(data.title or "Untitled").strip(), owner_id=current_user.id)
     db.add(session)
     await db.flush()
     db.add(CollabSessionParticipant(session_id=session.id, user_id=current_user.id))
     await db.flush()
+    await save_session_version(db, session, source="manual", title=session.title, content=session.content)
     await db.refresh(session)
     return session
 
@@ -168,6 +191,29 @@ async def get_session_history(
     return result.scalars().all()
 
 
+@router.get("/sessions/{session_id}/versions", response_model=list[CollabVersionOut])
+async def get_session_versions(
+    session_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    session_result = await db.execute(
+        select(CollabSession).where(
+            CollabSession.id == session_id,
+            CollabSession.owner_id == current_user.id,
+        )
+    )
+    if not session_result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    versions = await db.execute(
+        select(CollabDocumentVersion)
+        .where(CollabDocumentVersion.session_id == session_id)
+        .order_by(CollabDocumentVersion.created_at.desc())
+    )
+    return versions.scalars().all()
+
+
 @router.patch("/sessions/{session_id}", response_model=CollabSessionOut)
 async def update_session_content(
     session_id: int,
@@ -185,15 +231,63 @@ async def update_session_content(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    changed = False
+    new_title = session.title
+    new_content = session.content
     if data.title is not None:
-        session.title = data.title
+        new_title = data.title.strip() or "Untitled"
+        changed = changed or new_title != session.title
     if data.content is not None:
-        new_chars = len(data.content) - len(session.content)
-        session.human_chars += max(0, new_chars)
-        session.content = data.content
+        new_content = data.content
+        changed = changed or new_content != session.content
 
+    if not changed:
+        return session
+
+    if data.content is not None:
+        session.human_chars += estimate_inserted_chars(session.content, new_content)
+        session.content = new_content
+    session.title = new_title
     db.add(session)
     await db.flush()
+    await save_session_version(db, session, source="manual", title=session.title, content=session.content)
+    await db.refresh(session)
+    return session
+
+
+@router.post("/sessions/{session_id}/rollback/{version_id}", response_model=CollabSessionOut)
+async def rollback_session(
+    session_id: int,
+    version_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    session_result = await db.execute(
+        select(CollabSession).where(
+            CollabSession.id == session_id,
+            CollabSession.owner_id == current_user.id,
+        )
+    )
+    session = session_result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    version_result = await db.execute(
+        select(CollabDocumentVersion).where(
+            CollabDocumentVersion.id == version_id,
+            CollabDocumentVersion.session_id == session_id,
+        )
+    )
+    version = version_result.scalar_one_or_none()
+    if not version:
+        raise HTTPException(status_code=404, detail="Version not found")
+
+    session.title = version.title or "Untitled"
+    session.content = version.content
+    session.human_chars += estimate_inserted_chars("", version.content)
+    db.add(session)
+    await db.flush()
+    await save_session_version(db, session, source="rollback", title=session.title, content=session.content)
     await db.refresh(session)
     return session
 
@@ -218,10 +312,10 @@ async def ai_prompt(
     hist_result = await db.execute(
         select(CollabMessage)
         .where(CollabMessage.session_id == session_id)
-        .order_by(CollabMessage.created_at)
+        .order_by(CollabMessage.created_at.desc())
         .limit(20)
     )
-    history = hist_result.scalars().all()
+    history = list(reversed(hist_result.scalars().all()))
 
     user_msg = CollabMessage(session_id=session_id, role="user", content=data.prompt)
     db.add(user_msg)
@@ -238,17 +332,23 @@ async def ai_prompt(
                 full_response += text_delta
                 yield f"data: {json.dumps({'delta': text_delta})}\n\n"
 
-            from app.db.database import get_session_local as _gsl
-
-            async with _gsl()() as save_db:
+            async with get_session_local()() as save_db:
                 ai_msg = CollabMessage(session_id=session_id, role="assistant", content=full_response)
                 save_db.add(ai_msg)
 
                 res = await save_db.execute(select(CollabSession).where(CollabSession.id == session_id))
                 sess = res.scalar_one_or_none()
                 if sess:
-                    sess.ai_chars += len(full_response)
+                    sess.ai_chars += estimate_inserted_chars(sess.content, full_response)
+                    sess.content = full_response
                     save_db.add(sess)
+                    await save_session_version(
+                        save_db,
+                        sess,
+                        source="ai",
+                        title=sess.title,
+                        content=sess.content,
+                    )
 
                 usr = await save_db.execute(select(User).where(User.id == current_user.id))
                 user_obj = usr.scalar_one_or_none()
@@ -261,6 +361,7 @@ async def ai_prompt(
 
             yield f"data: {json.dumps({'done': True, 'total_chars': len(full_response)})}\n\n"
         except (HTTPException, httpx.HTTPError, RuntimeError) as exc:
+            logger.warning("AI stream failed for session %s: %s", session_id, exc)
             yield f"data: {json.dumps({'error': str(exc)})}\n\n"
 
     return StreamingResponse(

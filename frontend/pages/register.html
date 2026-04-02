@@ -59,7 +59,9 @@
 
 <script src="/static/js/api.js"></script>
 <script>
-  if (API.isLoggedIn()) window.location.href = '/feed';
+  API.bootstrapSession().then((user) => {
+    if (user) window.location.href = "/feed";
+  });
 
   // Prefill email if passed from landing page
   const urlParams = new URLSearchParams(window.location.search);

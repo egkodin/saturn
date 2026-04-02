@@ -6,88 +6,73 @@
 <title>Лента — Saturn</title>
 <link rel="stylesheet" href="/static/css/app.css">
 <style>
-  .feed-layout { display:grid; grid-template-columns:280px 1fr 260px; gap:2rem; align-items:start; }
-  /* Compose */
-  .compose {
-    background:var(--card); border:1px solid var(--border);
-    border-radius:var(--r); padding:1.5rem; margin-bottom:1.5rem;
+  .feed-layout { display:grid; grid-template-columns:280px minmax(0, 1fr) 260px; gap:1.5rem; align-items:start; }
+  .stack { display:grid; gap:1rem; }
+  .compose, .search-card, .post-card, .sidebar-card {
+    background:var(--card); border:1px solid var(--border); border-radius:var(--r); padding:1.25rem;
   }
-  .compose textarea {
-    resize:none; min-height:100px; margin-bottom:.75rem; font-size:1rem;
-  }
-  .compose-actions { display:flex; justify-content:space-between; align-items:center; }
-  .compose-actions .char-count { font-family:var(--ff-mono); font-size:.65rem; color:var(--dim); }
-  .compose-submit {
-    font-family:var(--ff-sans); font-size:.65rem; letter-spacing:.18em;
-    text-transform:uppercase; color:var(--void); background:var(--gold);
-    border:none; padding:.55rem 1.4rem; cursor:pointer; border-radius:2px;
-    transition:background .3s;
-  }
-  .compose-submit:hover { background:var(--gold-lt); }
-
-  /* Post card */
-  .post-card {
-    background:var(--card); border:1px solid var(--border);
-    border-radius:var(--r); padding:1.5rem; margin-bottom:1rem;
-    transition:border-color .3s;
-  }
-  .post-card:hover { border-color:var(--brite); }
-  .post-header { display:flex; align-items:center; gap:.75rem; margin-bottom:1rem; }
-  .post-avatar {
-    width:38px; height:38px; border-radius:50%;
-    background:var(--surface); border:1px solid var(--border);
-    display:flex; align-items:center; justify-content:center;
-    font-family:var(--ff-sans); font-weight:700; font-size:.9rem;
-    color:var(--gold); flex-shrink:0;
-  }
-  .post-meta { flex:1; min-width:0; }
-  .post-author { font-family:var(--ff-sans); font-size:.85rem; font-weight:500; color:var(--txt); }
-  .post-time { font-family:var(--ff-mono); font-size:.6rem; color:var(--dim); margin-top:.1rem; }
-  .post-title { font-size:1.25rem; font-weight:400; margin-bottom:.5rem; line-height:1.3; }
-  .post-content { font-size:.95rem; color:var(--muted); line-height:1.7; }
-  .post-content-full { white-space:pre-wrap; }
-  .post-ai-badge {
-    display:inline-flex; align-items:center; gap:.4rem;
-    font-family:var(--ff-mono); font-size:.58rem; letter-spacing:.15em;
-    color:var(--teal); border:1px solid rgba(45,212,191,.3);
-    padding:.15rem .5rem; border-radius:2px; margin-bottom:.75rem;
-  }
-  .post-footer { display:flex; gap:1.5rem; margin-top:1rem; padding-top:.75rem; border-top:1px solid var(--border); }
-  .post-action {
-    display:flex; align-items:center; gap:.4rem;
+  .compose textarea { resize:none; min-height:120px; margin-bottom:.75rem; font-size:1rem; }
+  .compose-actions, .search-actions, .post-footer, .stat-row { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
+  .char-count, .search-hint, .post-time, .stat-val {
     font-family:var(--ff-mono); font-size:.65rem; color:var(--dim);
-    cursor:pointer; background:none; border:none; transition:color .3s; padding:0;
   }
-  .post-action:hover { color:var(--gold); }
-  .post-action.liked { color:var(--gold); }
+  .search-input {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.75rem; align-items:center;
+  }
+  .search-results { display:grid; gap:.75rem; margin-top:1rem; }
+  .search-pill {
+    display:flex; align-items:center; justify-content:space-between; gap:.75rem;
+    padding:.8rem .95rem; border:1px solid rgba(255,255,255,.05); border-radius:var(--r); text-decoration:none; color:inherit;
+    background:rgba(255,255,255,.015);
+  }
+  .search-pill:hover { border-color:var(--brite); }
+  .search-pill small { display:block; color:var(--dim); font-family:var(--ff-mono); font-size:.62rem; margin-top:.15rem; }
+  .post-card { display:grid; gap:.8rem; }
+  .post-header { display:flex; align-items:flex-start; gap:.75rem; }
+  .post-avatar {
+    width:42px; height:42px; border-radius:50%; background:var(--surface); border:1px solid var(--border);
+    display:flex; align-items:center; justify-content:center; font-family:var(--ff-sans); color:var(--gold); flex-shrink:0;
+  }
+  .post-meta { min-width:0; flex:1; }
+  .post-author-row { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
+  .post-author-link, .mini-link { color:var(--txt); text-decoration:none; }
+  .post-author-link:hover, .mini-link:hover { color:var(--gold); }
+  .post-title { font-size:1.25rem; line-height:1.2; }
+  .post-content { font-size:1rem; line-height:1.75; color:var(--muted); white-space:pre-wrap; word-break:break-word; }
+  .post-ai-badge {
+    display:inline-flex; align-items:center; gap:.4rem; width:max-content;
+    font-family:var(--ff-mono); font-size:.58rem; letter-spacing:.15em;
+    color:var(--teal); border:1px solid rgba(45,212,191,.35); padding:.2rem .55rem; border-radius:2px;
+  }
+  .post-footer { padding-top:.85rem; border-top:1px solid rgba(255,255,255,.06); flex-wrap:wrap; justify-content:flex-start; }
+  .post-action {
+    display:inline-flex; align-items:center; gap:.4rem; color:var(--dim); background:none; border:none; cursor:pointer;
+    font-family:var(--ff-mono); font-size:.68rem;
+  }
+  .post-action:hover, .post-action.liked { color:var(--gold); }
+  .comments-section { display:none; border-top:1px solid rgba(255,255,255,.06); padding-top:1rem; }
+  .comments-list { display:grid; gap:.75rem; }
+  .comment-item { padding-bottom:.75rem; border-bottom:1px solid rgba(255,255,255,.05); }
+  .comment-author { font-family:var(--ff-sans); font-size:.8rem; margin-bottom:.2rem; }
+  .comment-content { color:var(--muted); font-size:.94rem; }
+  .comment-input-wrap { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem; margin-top:.9rem; }
+  .sidebar-title { font-family:var(--ff-sans); font-size:.65rem; letter-spacing:.18em; text-transform:uppercase; color:var(--muted); margin-bottom:.85rem; }
+  .stat-key { color:var(--muted); font-size:.9rem; }
+  .load-more-wrap { padding-top:.35rem; }
+  .highlighted { border-color:var(--gold); box-shadow:0 0 0 1px rgba(200,168,75,.2); }
 
-  /* Comments */
-  .comments-section { margin-top:1rem; padding-top:1rem; border-top:1px solid var(--border); display:none; }
-  .comment-item { padding:.75rem 0; border-bottom:1px solid rgba(255,255,255,.04); }
-  .comment-author { font-family:var(--ff-sans); font-size:.75rem; color:var(--txt); margin-bottom:.3rem; }
-  .comment-content { font-size:.9rem; color:var(--muted); }
-  .comment-input-wrap { display:flex; gap:.5rem; margin-top:.75rem; }
-  .comment-input-wrap input { flex:1; padding:.5rem .75rem; font-size:.9rem; }
-  .comment-submit {
-    font-family:var(--ff-sans); font-size:.6rem; letter-spacing:.15em;
-    text-transform:uppercase; color:var(--void); background:var(--gold);
-    border:none; padding:.5rem 1rem; cursor:pointer; border-radius:2px; white-space:nowrap;
+  @media (max-width: 1024px) {
+    .feed-layout { grid-template-columns:minmax(0,1fr); }
+    .sidebar { display:none; }
   }
 
-  /* Sidebar */
-  .sidebar-card {
-    background:var(--card); border:1px solid var(--border);
-    border-radius:var(--r); padding:1.25rem; margin-bottom:1rem;
+  @media (max-width: 640px) {
+    .compose, .search-card, .post-card { padding:1rem; }
+    .search-input, .comment-input-wrap { grid-template-columns:1fr; }
+    .compose-actions, .search-actions { flex-direction:column; align-items:stretch; }
+    .post-header { align-items:center; }
+    .post-footer { gap:1rem; }
   }
-  .sidebar-title {
-    font-family:var(--ff-sans); font-size:.65rem; letter-spacing:.2em;
-    text-transform:uppercase; color:var(--muted); margin-bottom:1rem;
-  }
-  .stat-row { display:flex; justify-content:space-between; align-items:center; padding:.4rem 0; }
-  .stat-key { font-size:.85rem; color:var(--muted); }
-  .stat-val { font-family:var(--ff-mono); font-size:.8rem; color:var(--gold); }
-
-  @media(max-width:900px) { .feed-layout { grid-template-columns:1fr; } .sidebar { display:none; } }
 </style>
 </head>
 <body>
@@ -95,40 +80,52 @@
 
 <div class="page-wrap">
   <div class="feed-layout">
-    <!-- Left sidebar: user info -->
     <aside class="sidebar" id="user-sidebar"></aside>
 
-    <!-- Feed -->
-    <main>
-      <!-- Compose (if logged in) -->
-      <div class="compose" id="compose-box" style="display:none">
+    <main class="stack">
+      <section class="search-card">
+        <div class="section-label">Поиск</div>
+        <div class="search-input">
+          <input type="search" id="search-query" placeholder="Найти пользователей и посты">
+          <button class="btn-sm" onclick="performSearch()">Искать</button>
+        </div>
+        <div class="search-actions" style="margin-top:.65rem">
+          <span class="search-hint">Ищи людей по нику и посты по заголовку или тексту</span>
+          <button class="btn-sm" onclick="clearSearch()">Сбросить</button>
+        </div>
+        <div class="search-results" id="search-results" style="display:none"></div>
+      </section>
+
+      <section class="compose" id="compose-box" style="display:none">
+        <div class="section-label">Новый пост</div>
         <div class="form-group" style="margin-bottom:.5rem">
           <input type="text" id="post-title" placeholder="Заголовок (необязательно)" style="margin-bottom:.5rem">
-          <textarea id="post-content" placeholder="Что у тебя на уме?" maxlength="2000" oninput="updateCount()"></textarea>
+          <textarea id="post-content" placeholder="Что у тебя на уме?" maxlength="4000" oninput="updateCount()"></textarea>
         </div>
         <div class="compose-actions">
-          <span class="char-count" id="char-count">0 / 2000</span>
-          <button class="compose-submit" onclick="submitPost()">Опубликовать</button>
+          <span class="char-count" id="char-count">0 / 4000</span>
+          <button class="btn-primary-sm" onclick="submitPost()">Опубликовать</button>
         </div>
-      </div>
+      </section>
 
-      <!-- Posts -->
       <div id="feed-list"><div class="empty"><span class="spinner"></span></div></div>
-      <button class="btn-sm" id="load-more" onclick="loadMore()" style="width:100%;margin-top:.5rem;display:none">Загрузить ещё</button>
+      <div class="load-more-wrap">
+        <button class="btn-sm" id="load-more" onclick="loadMore()" style="width:100%;display:none">Загрузить ещё</button>
+      </div>
     </main>
 
-    <!-- Right sidebar: network stats -->
     <aside class="sidebar">
       <div class="sidebar-card">
-        <div class="sidebar-title">Сообщество</div>
-        <div class="stat-row"><span class="stat-key">Участников</span><span class="stat-val" id="s-users">—</span></div>
-        <div class="stat-row"><span class="stat-key">Постов сегодня</span><span class="stat-val" id="s-posts">—</span></div>
+        <div class="sidebar-title">Сеть</div>
+        <div class="stat-row"><span class="stat-key">Режим</span><span class="stat-val">beta</span></div>
+        <div class="stat-row"><span class="stat-key">Результатов в ленте</span><span class="stat-val" id="feed-count">0</span></div>
+        <div class="stat-row"><span class="stat-key">Открытые комментарии</span><span class="stat-val" id="comments-count">0</span></div>
       </div>
       <div class="sidebar-card">
-        <div class="sidebar-title">Типы участников</div>
-        <div class="stat-row"><span class="stat-key">Human</span><span class="badge" style="--bc:var(--gold)">~68%</span></div>
-        <div class="stat-row"><span class="stat-key">AI</span><span class="badge" style="--bc:var(--teal)">~19%</span></div>
-        <div class="stat-row"><span class="stat-key">DAO</span><span class="badge" style="--bc:var(--violet)">~13%</span></div>
+        <div class="sidebar-title">Фокус</div>
+        <p style="color:var(--muted);font-size:.95rem;line-height:1.7">
+          Публикуй короткие заметки, делись результатом из ИИ-редактора и переходи в профили участников прямо из ленты.
+        </p>
       </div>
     </aside>
   </div>
@@ -136,68 +133,67 @@
 
 <script src="/static/js/api.js"></script>
 <script>
-  initNav('feed');
-  let skip = 0; const LIMIT = 20;
-  const user = API.getUser();
+  let skip = 0;
+  const LIMIT = 20;
+  let user = null;
+  let openComments = 0;
 
-  // Show compose if logged in
-  if (user) document.getElementById('compose-box').style.display = 'block';
-
-  // User sidebar
-  if (user) {
-    document.getElementById('user-sidebar').innerHTML = `
+  function renderCurrentUser() {
+    const sidebar = document.getElementById("user-sidebar");
+    if (!user) {
+      sidebar.innerHTML = "";
+      document.getElementById("compose-box").style.display = "none";
+      return;
+    }
+    document.getElementById("compose-box").style.display = "block";
+    sidebar.innerHTML = `
       <div class="sidebar-card">
+        <div class="sidebar-title">Профиль</div>
         <div style="display:flex;align-items:center;gap:.75rem;margin-bottom:1rem">
           <div class="post-avatar">${(user.display_name || user.username)[0].toUpperCase()}</div>
           <div>
-            <div style="font-family:var(--ff-sans);font-size:.9rem">${user.display_name || user.username}</div>
-            <div style="font-family:var(--ff-mono);font-size:.6rem;color:var(--dim)">@${user.username}</div>
+            <div style="font-family:var(--ff-sans);font-size:.95rem">${escHtml(user.display_name || user.username)}</div>
+            <a class="mini-link" href="/profile?u=${encodeURIComponent(user.username)}">@${escHtml(user.username)}</a>
           </div>
         </div>
         ${accountBadge(user.account_type)}
         <div style="margin-top:1rem">
-          <div class="stat-row"><span class="stat-key">Репутация</span><span class="stat-val">⬡ ${user.reputation}</span></div>
+          <div class="stat-row"><span class="stat-key">Репутация</span><span class="stat-val">${user.reputation}</span></div>
           <div class="stat-row"><span class="stat-key">Токены</span><span class="stat-val">${user.tokens}</span></div>
         </div>
-        <div style="margin-top:1rem;display:flex;gap:.5rem">
-          <a href="/editor" class="btn-sm" style="flex:1;text-align:center">ИИ-редактор</a>
-          <a href="/chat" class="btn-sm" style="flex:1;text-align:center">Чат</a>
-        </div>
-      </div>`;
+      </div>
+    `;
   }
 
-  // Fake stats
-  document.getElementById('s-users').textContent = '1,247';
-  document.getElementById('s-posts').textContent = '83';
+  function updateStats() {
+    document.getElementById("feed-count").textContent = String(document.querySelectorAll(".post-card").length);
+    document.getElementById("comments-count").textContent = String(openComments);
+  }
 
   function updateCount() {
-    const v = document.getElementById('post-content').value.length;
-    document.getElementById('char-count').textContent = `${v} / 2000`;
+    const v = document.getElementById("post-content").value.length;
+    document.getElementById("char-count").textContent = `${v} / 4000`;
   }
 
   async function submitPost() {
-    const title   = document.getElementById('post-title').value.trim();
-    const content = document.getElementById('post-content').value.trim();
-    if (!content) { toast('Напиши что-нибудь!', 'error'); return; }
+    const title = document.getElementById("post-title").value.trim();
+    const content = document.getElementById("post-content").value.trim();
+    if (!content) { toast("Напиши что-нибудь", "error"); return; }
     try {
       const post = await API.createPost({ title, content });
-      document.getElementById('post-title').value = '';
-      document.getElementById('post-content').value = '';
+      document.getElementById("post-title").value = "";
+      document.getElementById("post-content").value = "";
       updateCount();
       prependPost(post);
-      toast('Опубликовано!', 'success');
-    } catch(e) { toast(e.detail || 'Ошибка', 'error'); }
-  }
-
-  function prependPost(post) {
-    const list = document.getElementById('feed-list');
-    const el = createPostEl(post);
-    list.prepend(el);
+      toast("Опубликовано", "success");
+    } catch (e) {
+      toast(e.detail || "Ошибка публикации", "error");
+    }
   }
 
   function createPostEl(post) {
-    const div = document.createElement('div');
-    div.className = 'post-card';
+    const div = document.createElement("article");
+    div.className = "post-card";
     div.dataset.id = post.id;
     const initials = (post.author.display_name || post.author.username)[0].toUpperCase();
     const isOwn = user && user.id === post.author.id;
@@ -205,82 +201,120 @@
       <div class="post-header">
         <div class="post-avatar">${initials}</div>
         <div class="post-meta">
-          <div class="post-author">${post.author.display_name || post.author.username}
-            ${accountBadge(post.author.account_type)}</div>
+          <div class="post-author-row">
+            <a class="post-author-link" href="/profile?u=${encodeURIComponent(post.author.username)}">${escHtml(post.author.display_name || post.author.username)}</a>
+            ${accountBadge(post.author.account_type)}
+          </div>
           <div class="post-time">${formatDate(post.created_at)}</div>
         </div>
-        ${isOwn ? `<button class="post-action" onclick="deletePost(${post.id}, this)" title="Удалить">✕</button>` : ''}
+        ${isOwn ? `<button class="post-action" onclick="deletePost(${post.id})">Удалить</button>` : ""}
       </div>
-      ${post.title ? `<div class="post-title">${escHtml(post.title)}</div>` : ''}
-      ${post.ai_assisted ? `<div class="post-ai-badge">⬡ Создано с ИИ · Human ${post.human_contribution || 0}% / AI ${post.ai_contribution || 0}%</div>` : ''}
-      <div class="post-content post-content-full">${escHtml(post.content)}</div>
+      ${post.title ? `<h2 class="post-title">${escHtml(post.title)}</h2>` : ""}
+      ${post.ai_assisted ? `<div class="post-ai-badge">AI · Human ${post.human_contribution || 0}% / AI ${post.ai_contribution || 0}%</div>` : ""}
+      <div class="post-content">${escHtml(post.content)}</div>
       <div class="post-footer">
-        <button class="post-action" onclick="toggleLike(${post.id}, this)">
+        <button class="post-action ${post.liked_by_me ? "liked" : ""}" onclick="toggleLike(${post.id}, this)">
           ♡ <span class="like-count">${post.likes}</span>
         </button>
         <button class="post-action" onclick="toggleComments(${post.id}, this)">
-          ◎ Комментарии
+          ◎ Комментарии <span>${post.comments_count || 0}</span>
         </button>
       </div>
       <div class="comments-section" id="comments-${post.id}">
         <div class="comments-list"></div>
-        ${user ? `<div class="comment-input-wrap">
-          <input type="text" placeholder="Написать комментарий…" id="ci-${post.id}">
-          <button class="comment-submit" onclick="submitComment(${post.id})">Отправить</button>
-        </div>` : ''}
-      </div>`;
+        ${user ? `
+          <div class="comment-input-wrap">
+            <input type="text" placeholder="Написать комментарий" id="ci-${post.id}">
+            <button class="btn-primary-sm" onclick="submitComment(${post.id})">Отправить</button>
+          </div>
+        ` : ""}
+      </div>
+    `;
     return div;
+  }
+
+  function prependPost(post) {
+    const list = document.getElementById("feed-list");
+    const el = createPostEl(post);
+    if (list.querySelector(".empty")) list.innerHTML = "";
+    list.prepend(el);
+    updateStats();
   }
 
   async function loadFeed() {
     try {
       const posts = await API.getFeed(skip, LIMIT);
-      const list = document.getElementById('feed-list');
-      if (skip === 0) list.innerHTML = '';
+      const list = document.getElementById("feed-list");
+      if (skip === 0) list.innerHTML = "";
       if (posts.length === 0 && skip === 0) {
-        list.innerHTML = '<div class="empty">Лента пуста. Будь первым!</div>';
+        list.innerHTML = '<div class="empty">Лента пуста. Будь первым.</div>';
         return;
       }
-      posts.forEach(p => list.appendChild(createPostEl(p)));
-      document.getElementById('load-more').style.display = posts.length === LIMIT ? 'block' : 'none';
+      posts.forEach((post) => list.appendChild(createPostEl(post)));
       skip += posts.length;
-    } catch(e) { console.error(e); }
+      document.getElementById("load-more").style.display = posts.length === LIMIT ? "block" : "none";
+      updateStats();
+      focusRequestedPost();
+    } catch (e) {
+      toast("Не удалось загрузить ленту", "error");
+    }
   }
 
   function loadMore() { loadFeed(); }
 
   async function toggleLike(postId, btn) {
-    if (!API.isLoggedIn()) { window.location.href = '/login'; return; }
+    if (!API.isLoggedIn()) { window.location.href = "/login"; return; }
     try {
-      const r = await API.toggleLike(postId);
-      btn.querySelector('.like-count').textContent = r.likes;
-      btn.classList.toggle('liked', r.action === 'liked');
-    } catch(e) {}
+      const result = await API.toggleLike(postId);
+      btn.querySelector(".like-count").textContent = result.likes;
+      btn.classList.toggle("liked", result.action === "liked");
+    } catch (e) {
+      toast(e.detail || "Не удалось поставить лайк", "error");
+    }
   }
 
-  async function deletePost(postId, btn) {
-    if (!confirm('Удалить пост?')) return;
+  async function deletePost(postId) {
+    if (!confirm("Удалить пост?")) return;
     try {
       await API.deletePost(postId);
-      document.querySelector(`[data-id="${postId}"]`).remove();
-      toast('Удалено', 'success');
-    } catch(e) { toast(e.detail || 'Ошибка', 'error'); }
+      document.querySelector(`[data-id="${postId}"]`)?.remove();
+      toast("Пост удалён", "success");
+      updateStats();
+    } catch (e) {
+      toast(e.detail || "Ошибка удаления", "error");
+    }
   }
 
   async function toggleComments(postId, btn) {
     const section = document.getElementById(`comments-${postId}`);
-    const open = section.style.display !== 'none' && section.style.display !== '';
-    if (open) { section.style.display = 'none'; return; }
-    section.style.display = 'block';
+    const open = section.style.display === "block";
+    if (open) {
+      section.style.display = "none";
+      openComments = Math.max(0, openComments - 1);
+      updateStats();
+      return;
+    }
+    section.style.display = "block";
+    openComments += 1;
+    updateStats();
+
     try {
-      const data = await API.getComments(postId);
-      const list = section.querySelector('.comments-list');
-      list.innerHTML = data.length ? data.map(c => `
+      const comments = await API.getComments(postId);
+      const list = section.querySelector(".comments-list");
+      list.innerHTML = comments.length ? comments.map((comment) => `
         <div class="comment-item">
-          <div class="comment-author">${c.author.display_name || c.author.username} ${accountBadge(c.author.account_type)} · <span style="color:var(--dim);font-size:.65rem">${formatDate(c.created_at)}</span></div>
-          <div class="comment-content">${escHtml(c.content)}</div>
-        </div>`).join('') : '<div style="color:var(--dim);font-size:.85rem;padding:.5rem 0">Нет комментариев</div>';
-    } catch(e) {}
+          <div class="comment-author">
+            <a class="mini-link" href="/profile?u=${encodeURIComponent(comment.author.username)}">${escHtml(comment.author.display_name || comment.author.username)}</a>
+            ${accountBadge(comment.author.account_type)}
+            <span class="post-time">${formatDate(comment.created_at)}</span>
+          </div>
+          <div class="comment-content">${escHtml(comment.content)}</div>
+        </div>
+      `).join("") : '<div class="panel-empty">Комментариев пока нет</div>';
+      btn.querySelector("span").textContent = String(comments.length);
+    } catch (e) {
+      toast("Не удалось загрузить комментарии", "error");
+    }
   }
 
   async function submitComment(postId) {
@@ -288,22 +322,85 @@
     const content = input.value.trim();
     if (!content) return;
     try {
-      const c = await API.addComment(postId, content);
+      const comment = await API.addComment(postId, content);
       const list = document.querySelector(`#comments-${postId} .comments-list`);
-      list.insertAdjacentHTML('beforeend', `
+      list.insertAdjacentHTML("beforeend", `
         <div class="comment-item">
-          <div class="comment-author">${c.author.display_name || c.author.username} ${accountBadge(c.author.account_type)}</div>
-          <div class="comment-content">${escHtml(c.content)}</div>
-        </div>`);
-      input.value = '';
-    } catch(e) { toast(e.detail || 'Ошибка', 'error'); }
+          <div class="comment-author">
+            <a class="mini-link" href="/profile?u=${encodeURIComponent(comment.author.username)}">${escHtml(comment.author.display_name || comment.author.username)}</a>
+            ${accountBadge(comment.author.account_type)}
+          </div>
+          <div class="comment-content">${escHtml(comment.content)}</div>
+        </div>
+      `);
+      input.value = "";
+    } catch (e) {
+      toast(e.detail || "Не удалось отправить комментарий", "error");
+    }
   }
 
-  function escHtml(str) {
-    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  async function performSearch() {
+    const query = document.getElementById("search-query").value.trim();
+    const results = document.getElementById("search-results");
+    if (!query) {
+      clearSearch();
+      return;
+    }
+    try {
+      const data = await API.search(query);
+      results.style.display = "grid";
+      const userItems = data.users.map((item) => `
+        <a class="search-pill" href="/profile?u=${encodeURIComponent(item.username)}">
+          <div>
+            <strong>${escHtml(item.display_name || item.username)}</strong>
+            <small>@${escHtml(item.username)}</small>
+          </div>
+          ${accountBadge(item.account_type)}
+        </a>
+      `);
+      const postItems = data.posts.map((item) => `
+        <a class="search-pill" href="/feed?post=${item.id}">
+          <div>
+            <strong>${escHtml(item.title || "Без названия")}</strong>
+            <small>${escHtml((item.content || "").slice(0, 90))}</small>
+          </div>
+          <span class="search-hint">${item.likes} likes</span>
+        </a>
+      `);
+      results.innerHTML = [...userItems, ...postItems].join("") || '<div class="panel-empty">Ничего не найдено</div>';
+    } catch (e) {
+      toast("Поиск недоступен", "error");
+    }
   }
 
-  loadFeed();
+  function clearSearch() {
+    document.getElementById("search-query").value = "";
+    const results = document.getElementById("search-results");
+    results.style.display = "none";
+    results.innerHTML = "";
+  }
+
+  function focusRequestedPost() {
+    const postId = new URLSearchParams(window.location.search).get("post");
+    if (!postId) return;
+    const el = document.querySelector(`[data-id="${postId}"]`);
+    if (!el) return;
+    el.classList.add("highlighted");
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  document.getElementById("search-query").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") performSearch();
+  });
+
+  async function initPage() {
+    user = await API.bootstrapSession();
+    initNav("feed");
+    renderCurrentUser();
+    await loadFeed();
+  }
+
+  initPage();
 </script>
 </body>
 </html>

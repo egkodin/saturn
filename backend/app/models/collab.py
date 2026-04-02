@@ -39,6 +39,12 @@ class CollabSession(Base):
         order_by="CollabMessage.created_at",
         cascade="all, delete-orphan",
     )
+    versions: Mapped[list["CollabDocumentVersion"]] = relationship(
+        "CollabDocumentVersion",
+        back_populates="session",
+        order_by="desc(CollabDocumentVersion.created_at)",
+        cascade="all, delete-orphan",
+    )
 
 
 class CollabSessionParticipant(Base):
@@ -75,3 +81,23 @@ class CollabMessage(Base):
     )
 
     session: Mapped["CollabSession"] = relationship("CollabSession", back_populates="history")
+
+
+class CollabDocumentVersion(Base):
+    __tablename__ = "collab_document_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("collab_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    title: Mapped[Optional[str]] = mapped_column(String(300))
+    content: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    summary: Mapped[Optional[str]] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    session: Mapped["CollabSession"] = relationship("CollabSession", back_populates="versions")

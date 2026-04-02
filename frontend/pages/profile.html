@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Профиль — Saturn</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+  .profile-layout { display:grid; grid-template-columns:320px minmax(0,1fr); gap:1.5rem; align-items:start; }
+  .profile-card, .profile-posts, .profile-edit {
+    background:var(--card); border:1px solid var(--border); border-radius:var(--r); padding:1.25rem;
+  }
+  .profile-hero { display:flex; align-items:flex-start; gap:1rem; margin-bottom:1rem; }
+  .profile-avatar {
+    width:68px; height:68px; border-radius:50%; border:1px solid var(--border); background:var(--surface);
+    display:flex; align-items:center; justify-content:center; font-family:var(--ff-sans); font-size:1.3rem; color:var(--gold); flex-shrink:0;
+  }
+  .profile-name { font-family:var(--ff-sans); font-size:1.15rem; }
+  .profile-handle { color:var(--dim); font-family:var(--ff-mono); font-size:.65rem; letter-spacing:.08em; }
+  .profile-bio { color:var(--muted); line-height:1.75; }
+  .profile-stats { display:grid; grid-template-columns:repeat(3, 1fr); gap:.75rem; margin-top:1rem; }
+  .profile-stat { padding:.85rem; border:1px solid rgba(255,255,255,.05); border-radius:var(--r); background:rgba(255,255,255,.01); }
+  .profile-stat strong { display:block; font-family:var(--ff-sans); font-size:1rem; }
+  .profile-stat span { color:var(--dim); font-family:var(--ff-mono); font-size:.62rem; }
+  .profile-post { padding:1rem 0; border-bottom:1px solid rgba(255,255,255,.05); }
+  .profile-post:last-child { border-bottom:none; padding-bottom:0; }
+  .profile-post-title { font-size:1.1rem; margin-bottom:.25rem; }
+  .profile-post-meta { font-family:var(--ff-mono); font-size:.62rem; color:var(--dim); margin-bottom:.5rem; }
+  .profile-post-content { color:var(--muted); line-height:1.7; }
+  .edit-actions { display:flex; gap:.75rem; }
+
+  @media (max-width: 900px) {
+    .profile-layout { grid-template-columns:1fr; }
+  }
+
+  @media (max-width: 640px) {
+    .profile-stats { grid-template-columns:1fr; }
+    .edit-actions { flex-direction:column; }
+  }
+</style>
+</head>
+<body>
+<nav id="main-nav"></nav>
+
+<div class="page-wrap">
+  <div class="profile-layout">
+    <aside style="display:grid;gap:1rem">
+      <section class="profile-card" id="profile-card">
+        <div class="empty">Загрузка профиля...</div>
+      </section>
+      <section class="profile-edit" id="profile-edit" style="display:none">
+        <div class="section-label">Редактирование</div>
+        <div class="form-group">
+          <label>Отображаемое имя</label>
+          <input type="text" id="edit-display-name">
+        </div>
+        <div class="form-group">
+          <label>Био</label>
+          <textarea id="edit-bio" rows="4"></textarea>
+        </div>
+        <div class="form-group">
+          <label>Avatar URL</label>
+          <input type="url" id="edit-avatar-url" placeholder="https://...">
+        </div>
+        <div class="edit-actions">
+          <button class="btn-primary-sm" style="flex:1" onclick="saveProfile()">Сохранить</button>
+          <button class="btn-sm" style="flex:1" onclick="loadProfile()">Сбросить</button>
+        </div>
+      </section>
+    </aside>
+
+    <main class="profile-posts">
+      <div class="section-label">Публикации</div>
+      <div id="posts-list"><div class="empty">Загрузка публикаций...</div></div>
+    </main>
+  </div>
+</div>
+
+<script src="/static/js/api.js"></script>
+<script>
+  async function loadProfile() {
+    const me = API.getUser();
+    const params = new URLSearchParams(window.location.search);
+    const username = params.get("u") || me?.username;
+    if (!username) {
+      window.location.href = "/login";
+      return;
+    }
+
+    try {
+      const [profile, posts] = await Promise.all([
+        API.getProfile(username),
+        API.getUserPosts(username),
+      ]);
+
+      document.title = `${profile.display_name || profile.username} — Saturn`;
+      document.getElementById("profile-card").innerHTML = `
+        <div class="profile-hero">
+          <div class="profile-avatar">${escHtml((profile.display_name || profile.username)[0].toUpperCase())}</div>
+          <div>
+            <div class="profile-name">${escHtml(profile.display_name || profile.username)}</div>
+            <div class="profile-handle">@${escHtml(profile.username)}</div>
+            <div style="margin-top:.5rem">${accountBadge(profile.account_type)}</div>
+          </div>
+        </div>
+        <div class="profile-bio">${escHtml(profile.bio || "Пока без описания.")}</div>
+        <div class="profile-stats">
+          <div class="profile-stat"><strong>${profile.posts_count}</strong><span>постов</span></div>
+          <div class="profile-stat"><strong>${profile.reputation}</strong><span>репутация</span></div>
+          <div class="profile-stat"><strong>${profile.tokens}</strong><span>токены</span></div>
+        </div>
+      `;
+
+      const postsList = document.getElementById("posts-list");
+      if (!posts.length) {
+        postsList.innerHTML = '<div class="empty">Публикаций пока нет.</div>';
+      } else {
+        postsList.innerHTML = posts.map((post) => `
+          <article class="profile-post">
+            <div class="profile-post-title">${escHtml(post.title || "Без названия")}</div>
+            <div class="profile-post-meta">${formatDate(post.created_at)} · ${post.likes} likes · ${post.comments_count || 0} comments</div>
+            <div class="profile-post-content">${escHtml((post.content || "").slice(0, 280))}</div>
+          </article>
+        `).join("");
+      }
+
+      if (me && me.username === profile.username) {
+        document.getElementById("profile-edit").style.display = "block";
+        document.getElementById("edit-display-name").value = profile.display_name || "";
+        document.getElementById("edit-bio").value = profile.bio || "";
+        document.getElementById("edit-avatar-url").value = profile.avatar_url || "";
+      }
+    } catch (e) {
+      toast(e.detail || "Профиль недоступен", "error");
+    }
+  }
+
+  async function saveProfile() {
+    try {
+      const updated = await API.updateMe({
+        display_name: document.getElementById("edit-display-name").value.trim(),
+        bio: document.getElementById("edit-bio").value.trim(),
+        avatar_url: document.getElementById("edit-avatar-url").value.trim(),
+      });
+      API.setUser(updated);
+      toast("Профиль обновлён", "success");
+      await loadProfile();
+    } catch (e) {
+      toast(e.detail || "Не удалось сохранить профиль", "error");
+    }
+  }
+
+  async function initPage() {
+    await API.bootstrapSession();
+    initNav("profile");
+    await loadProfile();
+  }
+
+  initPage();
+</script>
+</body>
+</html>

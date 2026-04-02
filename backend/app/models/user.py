@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
-from typing import Optional, List
-from sqlalchemy import String, Boolean, DateTime, Text, Enum as SAEnum, Integer
-from sqlalchemy.orm import Mapped, mapped_column, relationship
 import enum
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from sqlalchemy import Boolean, DateTime, Enum as SAEnum, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
 
@@ -49,6 +50,12 @@ class User(Base):
     )
     collab_sessions: Mapped[List["CollabSessionParticipant"]] = relationship(
         "CollabSessionParticipant", back_populates="user", lazy="select"
+    )
+    notifications: Mapped[List["Notification"]] = relationship(
+        "Notification",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        lazy="select",
     )
 
     def __repr__(self):

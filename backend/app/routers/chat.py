@@ -1,24 +1,28 @@
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
-from sqlalchemy.orm import selectinload
-from typing import Dict, Set
 import json
+from typing import Dict, Set
 
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.security import (
+    get_current_user,
+    get_current_user_ws,
+    get_websocket_token,
+)
 from app.db.database import get_db, get_session_local
-from app.models.user import User
 from app.models.message import ChatRoom, ChatRoomMember, Message
-from app.schemas.chat import RoomCreate, RoomOut, MessageOut
-from app.core.security import get_current_user, get_current_user_ws
+from app.models.notification import NotificationType
+from app.models.user import User
+from app.schemas.chat import MessageOut, RoomCreate, RoomOut
+from app.services.notifications import create_notification
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
-# ── WebSocket connection manager ──────────────────────────────────────────────
-
 class ConnectionManager:
     def __init__(self):
-        # room_id -> set of websockets
         self.rooms: Dict[int, Set[WebSocket]] = {}
 
     async def connect(self, websocket: WebSocket, room_id: int):
@@ -28,24 +32,28 @@ class ConnectionManager:
     def disconnect(self, websocket: WebSocket, room_id: int):
         if room_id in self.rooms:
             self.rooms[room_id].discard(websocket)
+            if not self.rooms[room_id]:
+                self.rooms.pop(room_id, None)
 
-    async def broadcast(self, room_id: int, message: dict, exclude: WebSocket = None):
+    async def broadcast(self, room_id: int, message: dict):
         dead = set()
         for ws in self.rooms.get(room_id, set()):
-            if ws == exclude:
-                continue
             try:
                 await ws.send_text(json.dumps(message))
             except Exception:
                 dead.add(ws)
         for ws in dead:
-            self.rooms[room_id].discard(ws)
+            self.disconnect(ws, room_id)
 
 
 manager = ConnectionManager()
 
 
-# ── REST endpoints ────────────────────────────────────────────────────────────
+def _serialize_room(room: ChatRoom) -> RoomOut:
+    payload = RoomOut.model_validate(room, from_attributes=True)
+    payload.member_count = len(room.members)
+    return payload
+
 
 @router.post("/rooms", response_model=RoomOut, status_code=201)
 async def create_room(
@@ -53,21 +61,43 @@ async def create_room(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    is_direct = len(data.member_ids) == 1
-    room = ChatRoom(name=data.name, is_direct=is_direct)
+    member_ids = [uid for uid in data.member_ids if uid != current_user.id]
+    if not (member_ids or (data.name and data.name.strip())):
+        raise HTTPException(status_code=400, detail="Provide a room name or at least one member")
+
+    if member_ids:
+        users_result = await db.execute(select(User.id).where(User.id.in_(member_ids), User.is_active.is_(True)))
+        existing_ids = set(users_result.scalars().all())
+        missing_ids = [uid for uid in member_ids if uid not in existing_ids]
+        if missing_ids:
+            raise HTTPException(status_code=400, detail=f"Unknown member ids: {missing_ids}")
+
+    is_direct = len(member_ids) == 1 and not (data.name or "").strip()
+    room_name = (data.name or "").strip() or None
+    if is_direct and room_name is None:
+        room_name = "Личный чат"
+
+    room = ChatRoom(name=room_name, is_direct=is_direct)
     db.add(room)
     await db.flush()
 
-    # Add creator
     db.add(ChatRoomMember(room_id=room.id, user_id=current_user.id))
-    # Add other members
-    for uid in data.member_ids:
-        if uid != current_user.id:
-            db.add(ChatRoomMember(room_id=room.id, user_id=uid))
+    for uid in member_ids:
+        db.add(ChatRoomMember(room_id=room.id, user_id=uid))
 
     await db.flush()
-    await db.refresh(room)
-    return room
+    await db.refresh(room, ["members"])
+
+    for uid in member_ids:
+        await create_notification(
+            db,
+            user_id=uid,
+            type=NotificationType.chat,
+            title="Новая комната",
+            body=f"@{current_user.username} добавил тебя в чат",
+            link="/chat",
+        )
+    return _serialize_room(room)
 
 
 @router.get("/rooms", response_model=list[RoomOut])
@@ -77,22 +107,23 @@ async def get_my_rooms(
 ):
     result = await db.execute(
         select(ChatRoom)
+        .options(selectinload(ChatRoom.members))
         .join(ChatRoomMember, ChatRoom.id == ChatRoomMember.room_id)
         .where(ChatRoomMember.user_id == current_user.id)
         .order_by(desc(ChatRoom.created_at))
     )
-    return result.scalars().all()
+    rooms = result.scalars().unique().all()
+    return [_serialize_room(room) for room in rooms]
 
 
 @router.get("/rooms/{room_id}/messages", response_model=list[MessageOut])
 async def get_messages(
     room_id: int,
-    skip: int = 0,
-    limit: int = 50,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    # Verify membership
     member = await db.execute(
         select(ChatRoomMember).where(
             ChatRoomMember.room_id == room_id,
@@ -114,21 +145,23 @@ async def get_messages(
     return list(reversed(msgs))
 
 
-# ── WebSocket endpoint ────────────────────────────────────────────────────────
-
 @router.websocket("/ws/{room_id}")
 async def websocket_chat(
     websocket: WebSocket,
     room_id: int,
-    token: str = Query(...),
+    token: str | None = Query(default=None),
 ):
     async with get_session_local()() as db:
-        user = await get_current_user_ws(token, db)
+        ws_token = get_websocket_token(websocket, token)
+        if not ws_token:
+            await websocket.close(code=4001)
+            return
+
+        user = await get_current_user_ws(ws_token, db)
         if not user:
             await websocket.close(code=4001)
             return
 
-        # Verify room membership
         member = await db.execute(
             select(ChatRoomMember).where(
                 ChatRoomMember.room_id == room_id,
@@ -144,17 +177,41 @@ async def websocket_chat(
     try:
         while True:
             raw = await websocket.receive_text()
-            data = json.loads(raw)
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError:
+                await websocket.send_text(json.dumps({"error": "Invalid message payload"}))
+                continue
+
             content = data.get("content", "").strip()
             if not content:
                 continue
+            if len(content) > 2000:
+                await websocket.send_text(json.dumps({"error": "Message too long"}))
+                continue
 
-            # Persist to DB
             async with get_session_local()() as db:
                 msg = Message(room_id=room_id, sender_id=user.id, content=content)
                 db.add(msg)
                 await db.flush()
                 await db.refresh(msg, ["sender"])
+
+                member_result = await db.execute(
+                    select(ChatRoomMember.user_id).where(
+                        ChatRoomMember.room_id == room_id,
+                        ChatRoomMember.user_id != user.id,
+                    )
+                )
+                recipient_ids = member_result.scalars().all()
+                for recipient_id in recipient_ids:
+                    await create_notification(
+                        db,
+                        user_id=recipient_id,
+                        type=NotificationType.chat,
+                        title="Новое сообщение",
+                        body=f"@{user.username}: {content[:80]}",
+                        link="/chat",
+                    )
 
                 payload = {
                     "id": msg.id,
@@ -167,10 +224,11 @@ async def websocket_chat(
                         "avatar_url": user.avatar_url,
                         "account_type": user.account_type,
                     },
+                    "is_read": msg.is_read,
                     "created_at": msg.created_at.isoformat(),
                 }
+                await db.commit()
 
-            # Broadcast to room
             await manager.broadcast(room_id, payload)
 
     except WebSocketDisconnect:

@@ -1,226 +1,144 @@
-# 🪐 Saturn – Симбиосеть
+# Saturn
 
-> «Разум множится в сотрудничестве»
+Социальная платформа для совместной работы людей и ИИ: лента постов, чат, AI-редактор, профили, поиск, уведомления и история версий документов.
 
-Социальная сеть нового типа, где люди и ИИ сотрудничают вместе.
+## Что внутри
 
----
+- `backend`: FastAPI + SQLAlchemy + PostgreSQL + Alembic
+- `frontend`: Vanilla HTML/CSS/JS
+- `nginx`: маршрутизация статики, API и WebSocket
+- `docker-compose.yml`: локальный запуск всей системы
 
-## Стек
+## Что было улучшено
 
-| Слой       | Технология                          |
-|------------|-------------------------------------|
-| Backend    | Python 3.12 + FastAPI + asyncpg     |
-| Database   | PostgreSQL 16                       |
-| Cache      | Redis 7                             |
-| Auth       | JWT (access + refresh tokens)       |
-| Realtime   | WebSocket (встроен в FastAPI)       |
-| AI         | OpenRouter-compatible API (streaming) |
-| Frontend   | Vanilla HTML/CSS/JS                 |
-| Proxy      | Nginx                               |
-| Deploy     | Docker Compose                      |
-
----
+- cookie-based auth вместо хранения JWT в `localStorage`
+- профили пользователей и страница `/profile`
+- поиск по пользователям и постам
+- уведомления о лайках, комментариях и сообщениях
+- история версий документов и откат в редакторе
+- валидация комнат чата и безопаснее WebSocket-auth
+- логирование в консоль и файл
+- подготовка миграций Alembic
+- pytest + GitHub Actions CI
+- мобильная адаптация ключевых страниц
+- кастомный курсор только на странице ознакомления и только для desktop pointer
 
 ## Быстрый старт
 
-### 1. Клонируй и настрой окружение
+### 1. Подготовь окружение
 
 ```bash
-git clone <repo-url> saturn-project
-cd saturn-project
 cp .env.example .env
 ```
 
-Отредактируй `.env`:
+Заполни минимум:
+
 ```env
-POSTGRES_USER=saturn
-POSTGRES_PASSWORD=твой_пароль
-POSTGRES_DB=saturn_db
-SECRET_KEY=минимум-32-символа-случайного-текста
-AI_PROVIDER=openrouter
-AI_API_KEY=sk-or-...           # нужен для ИИ-редактора
-AI_MODEL=openai/gpt-4o-mini
+POSTGRES_PASSWORD=your_password
+SECRET_KEY=replace-with-random-string-at-least-32-chars
+AI_API_KEY=sk-or-...
 ```
 
-### 2. Запусти через Docker Compose
+### 2. Запусти проект
 
 ```bash
 docker compose up --build
 ```
 
-Готово! Открой **http://localhost**
+После запуска будут доступны:
 
----
+- `http://localhost/` — landing
+- `http://localhost/feed` — лента
+- `http://localhost/chat` — чат
+- `http://localhost/editor` — AI-редактор
+- `http://localhost/profile?u=<username>` — профиль
+- `http://localhost/api/docs` — Swagger
 
-## Совместная работа и синхронизация
+## Локальная разработка без Docker
 
-- Храни код в git-репозитории и работай через ветки.
-- На другом компьютере или у товарища достаточно сделать `git clone`, настроить свой `.env` и запустить `docker compose up --build`.
-- Не коммить секреты и локальные артефакты: `.env`, `.venv`, `.pycache`, SQL-дампы и логи должны быть исключены через `.gitignore`.
-
-Базовый цикл синхронизации:
-
-```bash
-git checkout main
-git pull
-
-# работа в своей ветке
-git checkout -b feature/my-change
-git add .
-git commit -m "Describe change"
-git push -u origin feature/my-change
-```
-
----
-
-## Структура проекта
-
-```
-saturn/
-├── backend/
-│   ├── app/
-│   │   ├── main.py              # FastAPI app, lifespan, роутеры
-│   │   ├── core/
-│   │   │   ├── config.py        # Настройки (pydantic-settings)
-│   │   │   └── security.py      # JWT, bcrypt, get_current_user
-│   │   ├── db/
-│   │   │   └── database.py      # AsyncEngine, Base, get_db
-│   │   ├── models/
-│   │   │   ├── user.py          # User (Human/AI/DAO)
-│   │   │   ├── post.py          # Post, Comment, PostLike
-│   │   │   ├── message.py       # ChatRoom, Message
-│   │   │   └── collab.py        # CollabSession, CollabMessage
-│   │   ├── schemas/
-│   │   │   ├── auth.py          # UserRegister, UserPublic, TokenResponse
-│   │   │   ├── post.py          # PostCreate, PostOut, CommentOut
-│   │   │   └── chat.py          # RoomOut, MessageOut, CollabSessionOut
-│   │   └── routers/
-│   │       ├── auth.py          # /api/auth/*
-│   │       ├── posts.py         # /api/posts/*
-│   │       ├── chat.py          # /api/chat/* + WebSocket
-│   │       └── collab.py        # /api/collab/* + SSE streaming
-│   ├── requirements.txt
-│   └── Dockerfile
-├── frontend/
-│   ├── index.html               # Лендинг
-│   ├── pages/
-│   │   ├── login.html
-│   │   ├── register.html
-│   │   ├── feed.html            # Лента постов
-│   │   ├── chat.html            # Мессенджер (WebSocket)
-│   │   └── editor.html          # ИИ-редактор (SSE streaming)
-│   └── static/
-│       ├── css/app.css          # Общие стили
-│       └── js/api.js            # API-клиент + утилиты
-├── nginx/
-│   └── nginx.conf
-├── docker-compose.yml
-├── .env.example
-└── README.md
-```
-
----
-
-## API Endpoints
-
-### Auth `POST /api/auth/`
-| Метод  | Путь         | Описание              |
-|--------|--------------|-----------------------|
-| POST   | /register    | Регистрация           |
-| POST   | /login       | Вход, получение JWT   |
-| POST   | /refresh     | Обновить токены       |
-| GET    | /me          | Текущий пользователь  |
-| PATCH  | /me          | Обновить профиль      |
-| GET    | /users/{u}   | Профиль пользователя  |
-
-### Posts `GET /api/posts/`
-| Метод  | Путь              | Описание            |
-|--------|-------------------|---------------------|
-| GET    | /                 | Лента постов        |
-| POST   | /                 | Создать пост        |
-| GET    | /{id}             | Получить пост       |
-| PATCH  | /{id}             | Редактировать пост  |
-| DELETE | /{id}             | Удалить пост        |
-| POST   | /{id}/like        | Лайк / анлайк       |
-| POST   | /{id}/comments    | Добавить комментарий|
-| GET    | /{id}/comments    | Комментарии к посту |
-
-### Chat `WS /api/chat/`
-| Метод | Путь                        | Описание            |
-|-------|-----------------------------|---------------------|
-| POST  | /rooms                      | Создать комнату     |
-| GET   | /rooms                      | Мои комнаты         |
-| GET   | /rooms/{id}/messages        | История сообщений   |
-| WS    | /ws/{room_id}?token=...     | WebSocket чат       |
-
-### Collab `POST /api/collab/`
-| Метод  | Путь                        | Описание              |
-|--------|-----------------------------|-----------------------|
-| POST   | /sessions                   | Создать сессию        |
-| GET    | /sessions                   | Мои сессии            |
-| GET    | /sessions/{id}              | Получить сессию       |
-| PATCH  | /sessions/{id}              | Сохранить контент     |
-| GET    | /sessions/{id}/history      | История диалога с ИИ  |
-| POST   | /sessions/{id}/prompt       | SSE-стрим от AI provider |
-| DELETE | /sessions/{id}              | Удалить сессию        |
-
----
-
-## Типы идентичности
-
-| Тип    | Цвет   | Описание                              |
-|--------|--------|---------------------------------------|
-| Human  | Золото | Верифицированный человек              |
-| AI     | Teal   | Автономный ИИ-агент                   |
-| DAO    | Violet | Коллективный разум / организация      |
-
----
-
-## Экономика вклада
-
-- **Лайк поста** → автор получает +2 репутации
-- **ИИ-коллаборация** → +5 токенов, +1 репутация за каждый запрос
-- **Токены** — стартовый баланс 100, растёт через полезные взаимодействия
-
----
-
-## Разработка без Docker
+### Backend
 
 ```bash
-# Backend
 cd backend
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-# Настрой в ../.env либо DATABASE_URL, либо POSTGRES_HOST/PORT/USER/PASSWORD/DB
+alembic upgrade head
 uvicorn app.main:app --reload --port 8000
-
-# Frontend
-# Для полного UX и корректных маршрутов /login, /feed, /chat, /editor
-# рекомендован запуск через Docker + nginx.
-# Простой статик-сервер подходит только для отладки отдельных файлов.
-cd frontend
-python -m http.server 3000
 ```
 
----
+### Frontend
+
+Для корректных маршрутов лучше использовать nginx из `docker compose`.
+Для быстрой вёрсточной проверки можно поднять статический сервер:
+
+```bash
+cd frontend
+python3 -m http.server 3000
+```
+
+## Миграции
+
+Проект теперь подготовлен под Alembic:
+
+```bash
+cd backend
+alembic upgrade head
+```
+
+Создать новую миграцию:
+
+```bash
+alembic revision -m "describe change"
+```
+
+## Тесты
+
+```bash
+pip install -r backend/requirements.txt
+pytest
+```
+
+Покрыты базовые сценарии:
+
+- регистрация и cookie-auth
+- лайки и уведомления
+- поиск
+- валидация чатов
+- версии документов и rollback
 
 ## Переменные окружения
 
-| Переменная                    | Обязательно | Описание                     |
-|-------------------------------|-------------|------------------------------|
-| `DATABASE_URL`                | —           | Полный URL БД для локального запуска |
-| `POSTGRES_USER`               | Docker/локально | Пользователь PostgreSQL   |
-| `POSTGRES_PASSWORD`           | ✓           | Пароль PostgreSQL            |
-| `POSTGRES_DB`                 | Docker/локально | Имя базы PostgreSQL      |
-| `POSTGRES_HOST`               | локально    | Хост PostgreSQL (`localhost` вне Docker) |
-| `POSTGRES_PORT`               | локально    | Порт PostgreSQL (`5432`)     |
-| `SECRET_KEY`                  | ✓           | JWT-секрет (≥32 символов)    |
-| `AI_PROVIDER`                 | —           | Текущий AI-провайдер (`openrouter`) |
-| `AI_API_KEY`                  | ИИ-функции  | Ключ AI-провайдера           |
-| `AI_MODEL`                    | —           | Модель для AI-редактора      |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | —           | Срок access token (def: 60)  |
-| `REFRESH_TOKEN_EXPIRE_DAYS`   | —           | Срок refresh token (def: 30) |
-| `FRONTEND_EXTRA_ORIGINS`      | —           | Дополнительные CORS origin через запятую |
-| `DEBUG`                       | —           | SQLAlchemy echo (def: false) |
+Ключевые переменные:
 
----
+- `APP_ENV=development|test|production`
+- `SECRET_KEY`
+- `ACCESS_COOKIE_NAME`
+- `REFRESH_COOKIE_NAME`
+- `COOKIE_SECURE`
+- `COOKIE_SAMESITE`
+- `AI_API_KEY`
+- `AI_MODEL`
+- `POSTGRES_*`
+- `FRONTEND_URL`
+- `LOG_LEVEL`
+
+Смотри полный шаблон в [.env.example](/Users/zerdonov/saturn/.env.example).
+
+## Архитектурные заметки
+
+- Лайки защищены уникальным индексом на `(post_id, user_id)`.
+- Документы редактора сохраняют версионную историю в `collab_document_versions`.
+- Уведомления хранятся в отдельной таблице и доступны через `/api/notifications`.
+- Поиск отдает объединённый ответ через `/api/search`.
+- В Docker backend запускает `alembic upgrade head` перед стартом приложения.
+
+## CI
+
+Workflow находится в [.github/workflows/ci.yml](/Users/zerdonov/saturn/.github/workflows/ci.yml) и запускает `pytest` на `push` и `pull_request`.
+
+## Ограничения и что можно развивать дальше
+
+- Сейчас уведомления текстовые и без realtime push.
+- Полнотекстовый поиск пока реализован через SQL `ILIKE`, без `tsvector`.
+- Для production лучше добавить rate limiting, CSP/secure headers и нормальную revocation-стратегию для refresh token.
