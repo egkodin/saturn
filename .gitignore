@@ -15,3 +15,5 @@ __pycache__/
 *.pid
 *.sql
 
+backend/media/*
+!backend/media/.gitkeep

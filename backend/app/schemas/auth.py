@@ -1,6 +1,8 @@
-from pydantic import BaseModel, EmailStr, field_validator
-from typing import Optional
 from datetime import datetime
+from typing import Optional
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
 from app.models.user import AccountType
 
 
@@ -33,6 +35,11 @@ class UserLogin(BaseModel):
     username: str
     password: str
 
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value: str) -> str:
+        return value.strip().lower()
+
 
 class TokenResponse(BaseModel):
     access_token: str
@@ -55,11 +62,16 @@ class UserPublic(BaseModel):
     tokens: int
     is_verified: bool
     created_at: datetime
+    posts_count: int = 0
 
     model_config = {"from_attributes": True}
 
 
 class UserUpdate(BaseModel):
-    display_name: Optional[str] = None
-    bio: Optional[str] = None
-    avatar_url: Optional[str] = None
+    display_name: Optional[str] = Field(default=None, max_length=100)
+    bio: Optional[str] = Field(default=None, max_length=500)
+    avatar_url: Optional[str] = Field(default=None, max_length=512)
+
+
+class UserProfile(UserPublic):
+    is_me: bool = False

@@ -6,366 +6,513 @@
 <title>ИИ-редактор — Saturn</title>
 <link rel="stylesheet" href="/static/css/app.css">
 <style>
-  body { overflow: hidden; }
+  body.app-shell { overflow:hidden; }
   .editor-layout {
-    display: grid; grid-template-columns: 260px 1fr 320px;
-    height: calc(100vh - 56px); margin-top: 56px;
-    border-top: 1px solid var(--border);
+    display:grid;
+    grid-template-columns:280px minmax(0,1fr) 360px;
+    gap:1rem;
+    height:calc(100vh - var(--nav-h) - 2.35rem);
+    margin-top:calc(var(--nav-h) + .95rem);
+    margin-bottom:1.4rem;
+    padding:0 1.25rem;
   }
-  .sessions-panel {
-    background: var(--deep); border-right: 1px solid var(--border);
-    display: flex; flex-direction: column; overflow: hidden;
+  .panel {
+    min-height:0;
+    display:flex;
+    flex-direction:column;
+    background:rgba(15,19,27,.94);
+    border:1px solid var(--border);
+    border-radius:30px;
+    box-shadow:var(--shadow);
+    overflow:hidden;
   }
   .panel-header {
-    padding: 1rem; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+    padding:1.1rem 1.2rem;
+    border-bottom:1px solid rgba(255,255,255,.06);
+    flex-shrink:0;
+    background:rgba(255,255,255,.02);
   }
-  .panel-title { font-family: var(--ff-sans); font-size: .7rem; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
-  .sessions-list { overflow-y: auto; flex: 1; }
-  .session-item {
-    padding: .85rem 1rem; cursor: pointer;
-    border-bottom: 1px solid rgba(255,255,255,.03);
-    transition: background .2s; display: flex; align-items: center; gap: .75rem;
+  .panel-title {
+    font-family:var(--ff-sans);
+    font-size:.78rem;
+    font-weight:700;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+    color:var(--gold);
   }
-  .session-item:hover { background: rgba(200,168,75,.04); }
-  .session-item.active { background: rgba(200,168,75,.08); border-right: 2px solid var(--gold); }
-  .session-icon { width: 32px; height: 32px; border-radius: 4px; background: rgba(200,168,75,.1); display: flex; align-items: center; justify-content: center; font-size: .9rem; flex-shrink: 0; }
-  .session-info { flex: 1; min-width: 0; }
-  .session-name { font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .session-meta { font-family: var(--ff-mono); font-size: .58rem; color: var(--dim); margin-top: .15rem; }
-  .new-session-btn {
-    margin: .75rem; font-family: var(--ff-sans); font-size: .65rem;
-    letter-spacing: .15em; text-transform: uppercase;
-    color: var(--void); background: var(--gold); border: none;
-    padding: .55rem; cursor: pointer; border-radius: 2px; width: calc(100% - 1.5rem);
+  .sessions-list, .ai-history, .versions-list { overflow:auto; }
+  .sessions-list, .versions-list {
+    flex:1;
+    padding:.85rem;
+    display:grid;
+    gap:.75rem;
   }
-  .new-session-btn:hover { background: var(--gold-lt); }
-  .editor-main { display: flex; flex-direction: column; overflow: hidden; background: var(--void); }
+  .session-item, .version-card {
+    text-align:left;
+    width:100%;
+    border:1px solid rgba(255,255,255,.06);
+    background:rgba(255,255,255,.025);
+    color:inherit;
+    border-radius:24px;
+    padding:1rem;
+    cursor:pointer;
+  }
+  .session-item.active, .session-item:hover, .version-card:hover {
+    border-color:rgba(214,186,120,.24);
+    background:rgba(214,186,120,.07);
+  }
+  .session-name { font-family:var(--ff-sans); font-size:.96rem; font-weight:700; }
+  .session-meta, .version-meta, .save-status {
+    margin-top:.25rem;
+    font-family:var(--ff-sans);
+    font-size:.72rem;
+    font-weight:600;
+    color:var(--dim);
+    letter-spacing:.04em;
+    text-transform:uppercase;
+  }
+  .editor-main {
+    display:flex;
+    flex-direction:column;
+    min-width:0;
+    background:rgba(15,19,27,.94);
+    border:1px solid var(--border);
+    border-radius:30px;
+    box-shadow:var(--shadow);
+    overflow:hidden;
+  }
   .editor-toolbar {
-    padding: .75rem 1.5rem; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; gap: 1rem; flex-shrink: 0; background: var(--deep);
+    padding:1rem 1.15rem;
+    border-bottom:1px solid rgba(255,255,255,.06);
+    background:rgba(255,255,255,.02);
+    display:flex;
+    align-items:center;
+    gap:1rem;
+    flex-wrap:wrap;
   }
   .editor-title-input {
-    flex: 1; background: transparent; border: none; border-radius: 0;
-    font-family: var(--ff-sans); font-size: .9rem; font-weight: 500;
-    color: var(--txt); padding: .3rem 0; outline: none;
+    min-width:240px;
+    flex:1;
+    background:transparent;
+    border:none;
+    padding:0;
+    font-family:var(--ff-sans);
+    font-size:1.08rem;
+    font-weight:700;
   }
-  .editor-title-input::placeholder { color: var(--dim); }
-  .contrib-display {
-    display: flex; align-items: center; gap: .5rem;
-    font-family: var(--ff-mono); font-size: .6rem; color: var(--dim); flex-shrink: 0;
+  .editor-area {
+    flex:1;
+    min-height:0;
+    background:
+      radial-gradient(circle at top left, rgba(98,214,196,.06), transparent 22%),
+      linear-gradient(180deg, rgba(15,19,27,.96), rgba(9,11,17,.98));
   }
-  .contrib-seg { display: flex; align-items: center; gap: .25rem; }
-  .contrib-dot { width: 6px; height: 6px; border-radius: 50%; }
-  .editor-area { flex: 1; overflow: hidden; position: relative; }
   .editor-textarea {
-    width: 100%; height: 100%; background: transparent; border: none;
-    border-radius: 0; color: var(--txt); font-family: var(--ff-serif);
-    font-size: 1.05rem; line-height: 1.8; padding: 2rem;
-    resize: none; outline: none;
+    width:100%;
+    height:100%;
+    background:transparent;
+    border:none;
+    color:var(--txt);
+    resize:none;
+    padding:1.5rem;
+    font-size:1.05rem;
+    line-height:1.88;
   }
-  .ai-panel {
-    background: var(--deep); border-left: 1px solid var(--border);
-    display: flex; flex-direction: column; overflow: hidden;
+  .editor-empty, .history-empty {
+    padding:2rem;
+    text-align:center;
+    color:var(--dim);
   }
-  .ai-header { padding: 1rem; border-bottom: 1px solid var(--border); flex-shrink: 0; }
-  .ai-title { font-family: var(--ff-sans); font-size: .7rem; letter-spacing: .2em; text-transform: uppercase; color: var(--teal); margin-bottom: .25rem; }
-  .ai-subtitle { font-size: .8rem; color: var(--dim); font-style: italic; }
-  .ai-history { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: .75rem; }
-  .ai-msg { padding: .75rem; border-radius: var(--r); font-size: .9rem; line-height: 1.6; }
-  .ai-msg.user { background: rgba(200,168,75,.08); border: 1px solid rgba(200,168,75,.15); }
-  .ai-msg.assistant { background: rgba(45,212,191,.06); border: 1px solid rgba(45,212,191,.15); }
-  .ai-msg-label { font-family: var(--ff-mono); font-size: .55rem; letter-spacing: .2em; text-transform: uppercase; margin-bottom: .4rem; }
-  .ai-msg.user .ai-msg-label { color: var(--gold); }
-  .ai-msg.assistant .ai-msg-label { color: var(--teal); }
-  .ai-msg-text { white-space: pre-wrap; }
-  .ai-input-wrap { padding: 1rem; border-top: 1px solid var(--border); flex-shrink: 0; }
-  .ai-quick-btns { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; }
+  .contrib-display {
+    display:flex;
+    align-items:center;
+    gap:.85rem;
+    font-family:var(--ff-sans);
+    font-size:.72rem;
+    font-weight:600;
+    color:var(--dim);
+    letter-spacing:.04em;
+    text-transform:uppercase;
+  }
+  .contrib-seg { display:flex; align-items:center; gap:.35rem; }
+  .contrib-dot { width:8px; height:8px; border-radius:50%; }
+  .publish-btn { margin-left:auto; }
+  .ai-panel-body {
+    display:grid;
+    grid-template-rows:minmax(0, 1fr) auto minmax(0, .9fr);
+    min-height:0;
+    flex:1;
+  }
+  .ai-history { padding:1rem; display:grid; gap:.75rem; }
+  .ai-msg {
+    padding:.9rem 1rem;
+    border-radius:24px;
+    font-size:.94rem;
+    line-height:1.68;
+    border:1px solid rgba(255,255,255,.06);
+  }
+  .ai-msg.user { background:rgba(214,186,120,.08); border-color:rgba(214,186,120,.18); }
+  .ai-msg.assistant { background:rgba(98,214,196,.07); border-color:rgba(98,214,196,.18); }
+  .ai-msg-label {
+    font-family:var(--ff-sans);
+    font-size:.72rem;
+    font-weight:700;
+    letter-spacing:.05em;
+    text-transform:uppercase;
+    margin-bottom:.35rem;
+  }
+  .ai-msg.user .ai-msg-label { color:var(--gold); }
+  .ai-msg.assistant .ai-msg-label { color:var(--teal); }
+  .ai-msg-text { white-space:pre-wrap; word-break:break-word; }
+  .ai-input-wrap {
+    padding:1rem;
+    border-top:1px solid rgba(255,255,255,.06);
+    border-bottom:1px solid rgba(255,255,255,.06);
+  }
+  .ai-quick-btns { display:flex; flex-wrap:wrap; gap:.45rem; margin-bottom:.75rem; }
   .quick-btn {
-    font-family: var(--ff-mono); font-size: .58rem; letter-spacing: .1em;
-    color: var(--teal); border: 1px solid rgba(45,212,191,.25);
-    background: rgba(45,212,191,.05); padding: .3rem .6rem;
-    border-radius: 2px; cursor: pointer; transition: all .2s;
+    font-family:var(--ff-sans);
+    font-size:.7rem;
+    font-weight:700;
+    letter-spacing:.04em;
+    color:var(--teal);
+    border:1px solid rgba(98,214,196,.22);
+    background:rgba(98,214,196,.05);
+    padding:.45rem .75rem;
+    border-radius:999px;
+    cursor:pointer;
   }
-  .quick-btn:hover { background: rgba(45,212,191,.12); border-color: rgba(45,212,191,.5); }
-  .ai-textarea {
-    width: 100%; background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--r); color: var(--txt); font-family: var(--ff-serif);
-    font-size: .95rem; padding: .7rem; outline: none; resize: none;
-    min-height: 80px; transition: border-color .3s;
+  .versions-list { background:rgba(255,255,255,.01); }
+  .version-card.active { border-color:rgba(214,186,120,.24); }
+  .version-card strong { display:block; font-family:var(--ff-sans); font-size:.92rem; margin-bottom:.25rem; }
+  .version-card p { font-size:.88rem; color:var(--muted); line-height:1.6; }
+  .version-actions { display:flex; gap:.5rem; margin-top:.75rem; }
+
+  @media (max-width: 1180px) {
+    body.app-shell { overflow:auto; }
+    .editor-layout {
+      grid-template-columns:1fr;
+      height:auto;
+      min-height:calc(100vh - var(--nav-h) - 2rem);
+      margin-top:calc(var(--nav-h) + .85rem);
+      margin-bottom:1rem;
+      padding:0 1rem;
+    }
+    .sessions-list { max-height:220px; }
+    .ai-panel-body { grid-template-rows:minmax(320px, auto) auto minmax(280px, auto); }
+    .editor-area { min-height:52vh; }
   }
-  .ai-textarea:focus { border-color: rgba(45,212,191,.4); }
-  .ai-send-btn {
-    width: 100%; margin-top: .5rem;
-    font-family: var(--ff-sans); font-size: .65rem; letter-spacing: .15em;
-    text-transform: uppercase; color: var(--void); background: var(--teal);
-    border: none; padding: .6rem; cursor: pointer; border-radius: 2px;
-    transition: opacity .3s;
-  }
-  .ai-send-btn:hover { opacity: .85; }
-  .ai-send-btn:disabled { opacity: .4; cursor: not-allowed; }
-  .ai-streaming {
-    display: flex; gap: .3rem; align-items: center; padding: .5rem;
-    font-family: var(--ff-mono); font-size: .65rem; color: var(--teal);
-  }
-  .ai-streaming-dot {
-    width: 5px; height: 5px; border-radius: 50%; background: var(--teal);
-    animation: streamPulse .8s ease-in-out infinite;
-  }
-  .ai-streaming-dot:nth-child(2) { animation-delay: .15s; }
-  .ai-streaming-dot:nth-child(3) { animation-delay: .3s; }
-  @keyframes streamPulse { 0%,100% { opacity: .2; } 50% { opacity: 1; } }
-  .save-status { font-family: var(--ff-mono); font-size: .58rem; color: var(--dim); }
-  .publish-btn {
-    font-family: var(--ff-sans); font-size: .6rem; letter-spacing: .15em;
-    text-transform: uppercase; color: var(--void); background: var(--gold);
-    border: none; padding: .45rem .9rem; cursor: pointer; border-radius: 2px;
-  }
-  .publish-btn:hover { background: var(--gold-lt); }
-  .empty-editor {
-    flex: 1; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 1rem; color: var(--dim); font-style: italic;
-    text-align: center; padding: 2rem;
+
+  @media (max-width: 640px) {
+    .editor-toolbar { align-items:flex-start; }
+    .publish-btn { margin-left:0; width:100%; }
+    .editor-textarea { padding:1rem; font-size:1rem; }
   }
 </style>
 </head>
-<body>
+<body class="app-shell">
 <nav id="main-nav"></nav>
 
 <div class="editor-layout">
-  <div class="sessions-panel">
+  <aside class="panel">
     <div class="panel-header">
-      <span class="panel-title">Сессии</span>
+      <div class="panel-title">Сессии</div>
     </div>
     <div class="sessions-list" id="sessions-list">
-      <div class="empty" style="padding:2rem 1rem;font-size:.85rem">Нет сессий</div>
+      <div class="history-empty">Нет сессий. Создай первую.</div>
     </div>
-    <button class="new-session-btn" onclick="createSession()">+ Новая сессия</button>
-  </div>
+    <button class="btn-primary-sm" style="margin:.75rem" onclick="createSession()">+ Новая сессия</button>
+  </aside>
 
-  <div class="editor-main">
+  <main class="editor-main">
     <div class="editor-toolbar">
-      <input class="editor-title-input" id="editor-title" placeholder="Название документа…" oninput="scheduleSave()">
+      <input class="editor-title-input" id="editor-title" placeholder="Название документа" oninput="scheduleSave()">
       <div class="contrib-display" id="contrib-display" style="display:none">
         <div class="contrib-seg"><div class="contrib-dot" style="background:var(--gold)"></div><span id="human-pct">0%</span> You</div>
         <div class="contrib-seg"><div class="contrib-dot" style="background:var(--teal)"></div><span id="ai-pct">0%</span> AI</div>
       </div>
       <span class="save-status" id="save-status"></span>
-      <button class="publish-btn" id="publish-btn" style="display:none" onclick="publishToFeed()">↑ В ленту</button>
+      <button class="btn-primary-sm publish-btn" id="publish-btn" style="display:none" onclick="publishToFeed()">В ленту</button>
     </div>
-
-    <div class="empty-editor" id="editor-empty">
-      <div style="font-size:3rem;opacity:.2">✦</div>
-      <div>Выбери сессию или создай новую</div>
-      <div style="font-size:.85rem">Здесь ты создаёшь вместе с ИИ</div>
+    <div class="editor-empty" id="editor-empty">
+      <div style="font-size:2.5rem;opacity:.24">✦</div>
+      <div>Выбери сессию или создай новую, чтобы начать работу с ИИ.</div>
     </div>
-
     <div class="editor-area" id="editor-area" style="display:none">
-      <textarea class="editor-textarea" id="editor-content"
-        placeholder="Начни писать… или попроси ИИ помочь →"
-        oninput="scheduleSave()"></textarea>
+      <textarea class="editor-textarea" id="editor-content" placeholder="Начни писать..." oninput="scheduleSave()"></textarea>
     </div>
-  </div>
+  </main>
 
-  <div class="ai-panel">
-    <div class="ai-header">
-      <div class="ai-title">⬡ ИИ-ассистент</div>
-      <div class="ai-subtitle">Твой соавтор в Saturn</div>
+  <aside class="panel">
+    <div class="panel-header">
+      <div class="panel-title">ИИ и версии</div>
     </div>
-    <div class="ai-history" id="ai-history">
-      <div style="text-align:center;color:var(--dim);font-size:.85rem;font-style:italic;padding:2rem 0">
-        Выбери сессию, чтобы начать диалог с ИИ
+    <div class="ai-panel-body">
+      <div class="ai-history" id="ai-history">
+        <div class="history-empty">История диалога появится здесь.</div>
+      </div>
+      <div class="ai-input-wrap">
+        <div class="ai-quick-btns">
+          <button class="quick-btn" onclick="quickPrompt('Улучши текст')">Улучши</button>
+          <button class="quick-btn" onclick="quickPrompt('Сделай короче')">Сократи</button>
+          <button class="quick-btn" onclick="quickPrompt('Расширь и детализируй')">Расширь</button>
+          <button class="quick-btn" onclick="quickPrompt('Исправь грамматику')">Грамматика</button>
+        </div>
+        <textarea id="ai-prompt" rows="4" placeholder="Сформулируй задачу для ИИ" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendPrompt()}"></textarea>
+        <button class="btn-primary-sm" style="width:100%;margin-top:.6rem" id="ai-send-btn" onclick="sendPrompt()">Отправить ИИ</button>
+      </div>
+      <div class="versions-list" id="versions-list">
+        <div class="history-empty">Версии документа будут здесь.</div>
       </div>
     </div>
-    <div class="ai-input-wrap">
-      <div class="ai-quick-btns">
-        <button class="quick-btn" onclick="quickPrompt('Улучши текст')">Улучши</button>
-        <button class="quick-btn" onclick="quickPrompt('Расширь и детализируй')">Расширь</button>
-        <button class="quick-btn" onclick="quickPrompt('Исправь грамматику')">Грамматика</button>
-        <button class="quick-btn" onclick="quickPrompt('Предложи идеи для продолжения')">Идеи</button>
-        <button class="quick-btn" onclick="quickPrompt('Сделай краткое резюме')">Резюме</button>
-        <button class="quick-btn" onclick="quickPrompt('Переведи на английский')">Перевести</button>
-      </div>
-      <textarea class="ai-textarea" id="ai-prompt" placeholder="Спроси ИИ о чём угодно…" rows="3"
-        onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendPrompt()}"></textarea>
-      <button class="ai-send-btn" id="ai-send-btn" onclick="sendPrompt()">Отправить ИИ</button>
-    </div>
-  </div>
+  </aside>
 </div>
 
 <script src="/static/js/api.js"></script>
 <script>
-  if (!requireAuth()) void 0;
-  initNav('editor');
-
   let currentSession = null;
   let saveTimer = null;
   let isStreaming = false;
+  let sessionsCache = [];
 
   async function loadSessions() {
     try {
-      const sessions = await API.getSessions();
-      renderSessions(sessions);
-    } catch (e) { console.error(e); }
-  }
-
-  function renderSessions(sessions) {
-    const list = document.getElementById('sessions-list');
-    if (!sessions.length) {
-      list.innerHTML = '<div class="empty" style="padding:2rem 1rem;font-size:.85rem">Нет сессий. Создай первую!</div>';
-      return;
+      sessionsCache = await API.getSessions();
+      const list = document.getElementById("sessions-list");
+      if (!sessionsCache.length) {
+        list.innerHTML = '<div class="history-empty">Нет сессий. Создай первую.</div>';
+        return;
+      }
+      list.innerHTML = sessionsCache.map((session) => {
+        const total = session.human_chars + session.ai_chars;
+        const aiPct = total ? Math.round((session.ai_chars / total) * 100) : 0;
+        return `
+          <button class="session-item ${currentSession?.id === session.id ? "active" : ""}" onclick="openSession(${session.id})">
+            <div class="session-name">${escHtml(session.title || "Без названия")}</div>
+            <div class="session-meta">AI ${aiPct}% · ${new Date(session.updated_at).toLocaleDateString("ru-RU")}</div>
+          </button>
+        `;
+      }).join("");
+    } catch (e) {
+      toast("Не удалось загрузить сессии", "error");
     }
-    list.innerHTML = sessions.map(s => {
-      const total = s.human_chars + s.ai_chars;
-      const aiPct = total ? Math.round(s.ai_chars / total * 100) : 0;
-      return `<div class="session-item ${currentSession?.id === s.id ? 'active' : ''}" onclick="openSession(${s.id})">
-        <div class="session-icon">✦</div>
-        <div class="session-info">
-          <div class="session-name">${s.title || 'Без названия'}</div>
-          <div class="session-meta">ИИ: ${aiPct}% · ${new Date(s.updated_at).toLocaleDateString('ru-RU')}</div>
-        </div>
-      </div>`;
-    }).join('');
   }
 
   async function createSession() {
     try {
-      const session = await API.createSession('Новая сессия');
-      currentSession = session;
+      const session = await API.createSession("Новая сессия");
       await loadSessions();
-      openSession(session.id);
-      toast('Сессия создана', 'success');
-    } catch (e) { toast(e.detail || 'Ошибка', 'error'); }
+      await openSession(session.id);
+      toast("Сессия создана", "success");
+    } catch (e) {
+      toast(e.detail || "Ошибка создания сессии", "error");
+    }
   }
 
   async function openSession(id) {
     try {
       currentSession = await API.getSession(id);
-      document.getElementById('editor-empty').style.display = 'none';
-      document.getElementById('editor-area').style.display = 'block';
-      document.getElementById('publish-btn').style.display = 'block';
-      document.getElementById('editor-title').value = currentSession.title || '';
-      document.getElementById('editor-content').value = currentSession.content || '';
+      document.getElementById("editor-empty").style.display = "none";
+      document.getElementById("editor-area").style.display = "block";
+      document.getElementById("publish-btn").style.display = "inline-flex";
+      document.getElementById("editor-title").value = currentSession.title || "";
+      document.getElementById("editor-content").value = currentSession.content || "";
       updateContrib();
-      await loadHistory();
-      await loadSessions();
-    } catch (e) { toast('Ошибка загрузки', 'error'); }
+      await Promise.all([loadHistory(), loadVersions(), loadSessions()]);
+    } catch (e) {
+      toast("Не удалось открыть сессию", "error");
+    }
   }
 
   function updateContrib() {
     if (!currentSession) return;
     const total = currentSession.human_chars + currentSession.ai_chars;
-    if (total === 0) {
-      document.getElementById('contrib-display').style.display = 'none';
+    if (!total) {
+      document.getElementById("contrib-display").style.display = "none";
       return;
     }
-    document.getElementById('contrib-display').style.display = 'flex';
-    const humanPct = Math.round(currentSession.human_chars / total * 100);
-    const aiPct = 100 - humanPct;
-    document.getElementById('human-pct').textContent = humanPct + '%';
-    document.getElementById('ai-pct').textContent = aiPct + '%';
+    document.getElementById("contrib-display").style.display = "flex";
+    const humanPct = Math.round((currentSession.human_chars / total) * 100);
+    document.getElementById("human-pct").textContent = `${humanPct}%`;
+    document.getElementById("ai-pct").textContent = `${100 - humanPct}%`;
   }
 
   async function loadHistory() {
+    if (!currentSession) return;
     try {
       const history = await API.getSessionHistory(currentSession.id);
-      const historyEl = document.getElementById('ai-history');
+      const historyEl = document.getElementById("ai-history");
       if (!history.length) {
-        historyEl.innerHTML = '<div style="text-align:center;color:var(--dim);font-size:.85rem;font-style:italic;padding:2rem 0">Начни диалог с ИИ-ассистентом</div>';
+        historyEl.innerHTML = '<div class="history-empty">История диалога появится здесь.</div>';
         return;
       }
-      historyEl.innerHTML = history.map(m => `
-        <div class="ai-msg ${m.role}">
-          <div class="ai-msg-label">${m.role === 'user' ? 'Ты' : '⬡ ИИ'}</div>
-          <div class="ai-msg-text">${escHtml(m.content)}</div>
-        </div>`).join('');
+      historyEl.innerHTML = history.map((message) => `
+        <div class="ai-msg ${message.role}">
+          <div class="ai-msg-label">${message.role === "user" ? "Ты" : "ИИ"}</div>
+          <div class="ai-msg-text">${escHtml(message.content)}</div>
+        </div>
+      `).join("");
       historyEl.scrollTop = historyEl.scrollHeight;
-    } catch (e) {}
+    } catch (e) {
+      toast("Не удалось загрузить историю", "error");
+    }
+  }
+
+  async function loadVersions() {
+    if (!currentSession) return;
+    try {
+      const versions = await API.getSessionVersions(currentSession.id);
+      const versionsEl = document.getElementById("versions-list");
+      if (!versions.length) {
+        versionsEl.innerHTML = '<div class="history-empty">Версий пока нет.</div>';
+        return;
+      }
+      versionsEl.innerHTML = versions.map((version, index) => `
+        <article class="version-card ${index === 0 ? "active" : ""}">
+          <strong>${escHtml(version.summary || version.title || "Версия")}</strong>
+          <div class="version-meta">${formatDate(version.created_at)} · ${escHtml(version.source)}</div>
+          <p>${escHtml((version.content || "").slice(0, 110) || "Пустой документ")}</p>
+          <div class="version-actions">
+            <button class="btn-sm" onclick="previewVersion(${version.id})">Посмотреть</button>
+            <button class="btn-primary-sm" onclick="rollbackVersion(${version.id})">Откатить</button>
+          </div>
+        </article>
+      `).join("");
+    } catch (e) {
+      toast("Не удалось загрузить версии", "error");
+    }
+  }
+
+  async function previewVersion(versionId) {
+    const versions = await API.getSessionVersions(currentSession.id);
+    const version = versions.find((item) => item.id === versionId);
+    if (!version) return;
+    document.getElementById("editor-title").value = version.title || "";
+    document.getElementById("editor-content").value = version.content || "";
+    document.getElementById("save-status").textContent = "Предпросмотр версии";
+    setTimeout(() => {
+      if (document.getElementById("save-status").textContent === "Предпросмотр версии") {
+        document.getElementById("save-status").textContent = "";
+      }
+    }, 1800);
+  }
+
+  async function rollbackVersion(versionId) {
+    if (!currentSession) return;
+    try {
+      currentSession = await API.rollbackSession(currentSession.id, versionId);
+      document.getElementById("editor-title").value = currentSession.title || "";
+      document.getElementById("editor-content").value = currentSession.content || "";
+      updateContrib();
+      await Promise.all([loadVersions(), loadSessions()]);
+      toast("Версия восстановлена", "success");
+    } catch (e) {
+      toast(e.detail || "Откат не удался", "error");
+    }
   }
 
   function scheduleSave() {
     clearTimeout(saveTimer);
-    document.getElementById('save-status').textContent = 'Сохранение…';
-    saveTimer = setTimeout(saveSession, 1200);
+    document.getElementById("save-status").textContent = "Сохраняем...";
+    saveTimer = setTimeout(saveSession, 900);
   }
 
   async function saveSession() {
     if (!currentSession) return;
-    const title = document.getElementById('editor-title').value;
-    const content = document.getElementById('editor-content').value;
     try {
-      currentSession = await API.updateSession(currentSession.id, { title, content });
-      document.getElementById('save-status').textContent = '✓ Сохранено';
+      currentSession = await API.updateSession(currentSession.id, {
+        title: document.getElementById("editor-title").value,
+        content: document.getElementById("editor-content").value,
+      });
+      document.getElementById("save-status").textContent = "Сохранено";
       updateContrib();
-      setTimeout(() => { document.getElementById('save-status').textContent = ''; }, 2000);
+      await Promise.all([loadVersions(), loadSessions()]);
+      setTimeout(() => {
+        if (document.getElementById("save-status").textContent === "Сохранено") {
+          document.getElementById("save-status").textContent = "";
+        }
+      }, 1600);
     } catch (e) {
-      document.getElementById('save-status').textContent = 'Ошибка';
+      document.getElementById("save-status").textContent = "Ошибка сохранения";
     }
   }
 
   function quickPrompt(text) {
-    document.getElementById('ai-prompt').value = text;
+    document.getElementById("ai-prompt").value = text;
     sendPrompt();
   }
 
   async function sendPrompt() {
-    if (!currentSession) { toast('Сначала выбери сессию', 'error'); return; }
+    if (!currentSession) { toast("Сначала открой сессию", "error"); return; }
     if (isStreaming) return;
 
-    const prompt = document.getElementById('ai-prompt').value.trim();
+    const prompt = document.getElementById("ai-prompt").value.trim();
     if (!prompt) return;
 
-    const content = document.getElementById('editor-content').value;
-    const historyEl = document.getElementById('ai-history');
-    const sendBtn = document.getElementById('ai-send-btn');
+    const content = document.getElementById("editor-content").value;
+    const historyEl = document.getElementById("ai-history");
+    const sendBtn = document.getElementById("ai-send-btn");
 
-    historyEl.innerHTML += `<div class="ai-msg user"><div class="ai-msg-label">Ты</div><div class="ai-msg-text">${escHtml(prompt)}</div></div>`;
-    document.getElementById('ai-prompt').value = '';
+    historyEl.insertAdjacentHTML("beforeend", `
+      <div class="ai-msg user">
+        <div class="ai-msg-label">Ты</div>
+        <div class="ai-msg-text">${escHtml(prompt)}</div>
+      </div>
+    `);
+    document.getElementById("ai-prompt").value = "";
 
-    const streamDiv = document.createElement('div');
-    streamDiv.className = 'ai-msg assistant';
-    streamDiv.innerHTML = `<div class="ai-msg-label">⬡ ИИ</div>
-      <div class="ai-streaming"><div class="ai-streaming-dot"></div><div class="ai-streaming-dot"></div><div class="ai-streaming-dot"></div><span style="margin-left:.5rem">Думает…</span></div>
-      <div class="ai-msg-text" id="ai-stream-text"></div>`;
-    historyEl.appendChild(streamDiv);
+    const streamEl = document.createElement("div");
+    streamEl.className = "ai-msg assistant";
+    streamEl.innerHTML = `
+      <div class="ai-msg-label">ИИ</div>
+      <div class="ai-msg-text" id="stream-text">Думаю...</div>
+    `;
+    historyEl.appendChild(streamEl);
     historyEl.scrollTop = historyEl.scrollHeight;
 
     isStreaming = true;
     sendBtn.disabled = true;
+    let aiResponse = "";
 
     try {
       const res = await API.promptAI(currentSession.id, prompt, content);
-      if (!res.ok) { toast('Ошибка ИИ', 'error'); return; }
-
+      if (!res.ok) {
+        toast("Ошибка ИИ", "error");
+        return;
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      const streamText = streamDiv.querySelector('#ai-stream-text');
-      streamDiv.querySelector('.ai-streaming').style.display = 'none';
-      let aiResponse = '';
+      const streamText = streamEl.querySelector("#stream-text");
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n');
+        const chunk = decoder.decode(value, { stream: true });
+        const lines = chunk.split("\n");
         for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
+          if (!line.startsWith("data: ")) continue;
           try {
             const data = JSON.parse(line.slice(6));
             if (data.delta) {
               aiResponse += data.delta;
               streamText.textContent = aiResponse;
-              historyEl.scrollTop = historyEl.scrollHeight;
             }
             if (data.done) {
               currentSession = await API.getSession(currentSession.id);
+              document.getElementById("editor-title").value = currentSession.title || "";
+              document.getElementById("editor-content").value = currentSession.content || "";
               updateContrib();
+              await Promise.all([loadHistory(), loadVersions(), loadSessions()]);
+            }
+            if (data.error) {
+              streamText.textContent = data.error;
+              toast(data.error, "error");
             }
           } catch (e) {}
         }
       }
     } catch (e) {
-      toast('Ошибка соединения с ИИ', 'error');
+      toast("Ошибка соединения с ИИ", "error");
     } finally {
       isStreaming = false;
       sendBtn.disabled = false;
@@ -374,31 +521,34 @@
 
   async function publishToFeed() {
     if (!currentSession) return;
-    const title = document.getElementById('editor-title').value;
-    const content = document.getElementById('editor-content').value;
-    if (!content.trim()) { toast('Документ пуст', 'error'); return; }
+    const title = document.getElementById("editor-title").value.trim();
+    const content = document.getElementById("editor-content").value.trim();
+    if (!content) { toast("Документ пуст", "error"); return; }
 
     const total = currentSession.human_chars + currentSession.ai_chars;
-    const humanPct = total ? Math.round(currentSession.human_chars / total * 100) : 100;
-    const aiPct = 100 - humanPct;
-
+    const humanPct = total ? Math.round((currentSession.human_chars / total) * 100) : 100;
     try {
       await API.createPost({
-        title: title || 'Без названия',
+        title: title || "Без названия",
         content,
         ai_assisted: currentSession.ai_chars > 0,
         human_contribution: humanPct,
-        ai_contribution: aiPct,
+        ai_contribution: 100 - humanPct,
       });
-      toast('Опубликовано в ленте!', 'success');
-    } catch (e) { toast(e.detail || 'Ошибка', 'error'); }
+      toast("Пост опубликован", "success");
+    } catch (e) {
+      toast(e.detail || "Не удалось опубликовать", "error");
+    }
   }
 
-  function escHtml(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  async function initPage() {
+    const me = await API.bootstrapSession();
+    if (!me && !requireAuth()) return;
+    initNav("editor");
+    await loadSessions();
   }
 
-  loadSessions();
+  initPage();
 </script>
 </body>
 </html>

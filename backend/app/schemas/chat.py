@@ -1,6 +1,8 @@
-from pydantic import BaseModel, Field
-from typing import Optional
 from datetime import datetime
+from typing import Optional
+
+from pydantic import BaseModel, Field, field_validator
+
 from app.schemas.auth import UserPublic
 
 
@@ -9,6 +11,11 @@ from app.schemas.auth import UserPublic
 class RoomCreate(BaseModel):
     name: Optional[str] = None
     member_ids: list[int] = Field(default_factory=list)
+
+    @field_validator("member_ids")
+    @classmethod
+    def dedupe_member_ids(cls, value: list[int]) -> list[int]:
+        return list(dict.fromkeys(value))
 
 
 class MessageOut(BaseModel):
@@ -27,6 +34,7 @@ class RoomOut(BaseModel):
     name: Optional[str]
     is_direct: bool
     created_at: datetime
+    member_count: int = 0
 
     model_config = {"from_attributes": True}
 
@@ -41,8 +49,8 @@ class CollabUpdate(BaseModel):
 
 
 class CollabPrompt(BaseModel):
-    prompt: str
-    current_content: str = ""
+    prompt: str = Field(min_length=1, max_length=1500)
+    current_content: str = Field(default="", max_length=20000)
 
 
 class CollabMessageOut(BaseModel):
@@ -64,5 +72,16 @@ class CollabSessionOut(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CollabVersionOut(BaseModel):
+    id: int
+    title: Optional[str]
+    content: str
+    source: str
+    summary: Optional[str]
+    created_at: datetime
 
     model_config = {"from_attributes": True}

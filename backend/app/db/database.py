@@ -1,11 +1,15 @@
 import asyncio
 from typing import Optional
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy import text
 
 from app.core.config import settings
+from app.core.logging import get_logger
+
+
+logger = get_logger(__name__)
 
 
 class Base(DeclarativeBase):
@@ -13,13 +17,12 @@ class Base(DeclarativeBase):
 
 
 def _build_url() -> str:
-    print(
-        "[Saturn] DB:",
+    safe_url = (
         settings.database_url.replace(settings.POSTGRES_PASSWORD, "***")
         if settings.POSTGRES_PASSWORD and settings.POSTGRES_PASSWORD in settings.database_url
-        else settings.database_url,
-        flush=True,
+        else settings.database_url
     )
+    logger.info("Connecting to database %s", safe_url)
     return settings.database_url
 
 
@@ -65,21 +68,35 @@ async def get_db():
 
 
 async def create_tables():
-    from app.models import user, post, message, collab  # noqa
+    from app.models import collab, message, notification, post, user  # noqa
 
     for attempt in range(1, 16):
         try:
-            print(f"[Saturn] Connecting (attempt {attempt}/15)...", flush=True)
+            logger.info("Connecting to database (attempt %s/15)", attempt)
             engine = get_engine()
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+                dialect = conn.engine.dialect.name
+                if dialect == "postgresql":
+                    await conn.execute(
+                        text("UPDATE users SET account_type = 'human' WHERE account_type::text = 'hybrid'")
+                    )
                 await conn.execute(
-                    text("UPDATE users SET account_type = 'human' WHERE account_type::text = 'hybrid'")
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS idx_post_likes_post_user_unique "
+                        "ON post_likes (post_id, user_id)"
+                    )
                 )
-            print("[Saturn] ✓ DB connected and tables created!", flush=True)
+                await conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_room_members_room_user_unique "
+                        "ON chat_room_members (room_id, user_id)"
+                    )
+                )
+            logger.info("Database connection ready")
             return
         except Exception as e:
-            print(f"[Saturn] Not ready: {e}", flush=True)
+            logger.warning("Database not ready yet: %s", e)
             if attempt == 15:
                 raise
             await asyncio.sleep(4)

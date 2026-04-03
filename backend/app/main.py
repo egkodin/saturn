@@ -1,21 +1,28 @@
-from fastapi import FastAPI
+import time
+import uuid
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
+from app.core.logging import configure_logging, get_logger
 from app.db.database import create_tables
-from app.routers import auth, posts, chat, collab
+from app.routers import auth, chat, collab, notifications, posts, search
+
+
+configure_logging()
+logger = get_logger(__name__)
+settings.media_path.mkdir(parents=True, exist_ok=True)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
     await create_tables()
-    print(f"✦ Saturn API v{settings.APP_VERSION} online")
+    logger.info("Saturn API v%s online", settings.APP_VERSION)
     yield
-    # Shutdown
-    print("✦ Saturn API shutting down")
+    logger.info("Saturn API shutting down")
 
 
 app = FastAPI(
@@ -27,6 +34,7 @@ app = FastAPI(
     redoc_url="/api/redoc",
     openapi_url="/api/openapi.json",
 )
+app.mount("/api/media", StaticFiles(directory=str(settings.media_path)), name="media")
 
 # ── Middleware ────────────────────────────────────────────────────────────────
 
@@ -39,12 +47,31 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_request_context(request: Request, call_next):
+    request_id = str(uuid.uuid4())
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = round((time.perf_counter() - start) * 1000, 2)
+    response.headers["X-Request-ID"] = request_id
+    logger.info(
+        "%s %s -> %s (%sms)",
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+    )
+    return response
+
 # ── Routers ───────────────────────────────────────────────────────────────────
 
 app.include_router(auth.router, prefix="/api")
 app.include_router(posts.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(collab.router, prefix="/api")
+app.include_router(search.router, prefix="/api")
+app.include_router(notifications.router, prefix="/api")
 
 
 # ── Health ────────────────────────────────────────────────────────────────────

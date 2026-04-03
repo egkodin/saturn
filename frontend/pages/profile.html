@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Профиль — Saturn</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+  .profile-layout {
+    display:grid;
+    grid-template-columns:340px minmax(0, 1fr);
+    gap:1.5rem;
+    align-items:start;
+  }
+  .profile-side { display:grid; gap:1rem; }
+  .profile-card,
+  .profile-edit,
+  .profile-posts {
+    background:var(--card);
+    border:1px solid var(--border);
+    border-radius:28px;
+    padding:1.35rem;
+    box-shadow:var(--shadow);
+  }
+  .profile-card { display:grid; gap:1.1rem; }
+  .profile-hero {
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    gap:1rem;
+  }
+  .profile-avatar {
+    width:92px;
+    height:92px;
+    border-radius:30px;
+    overflow:hidden;
+    background:rgba(255,255,255,.04);
+    border:1px solid rgba(255,255,255,.08);
+    box-shadow:0 22px 44px rgba(0,0,0,.28);
+  }
+  .profile-name {
+    margin-top:.15rem;
+    font-family:var(--ff-sans);
+    font-size:1.6rem;
+    font-weight:700;
+    line-height:1.04;
+    letter-spacing:-.03em;
+  }
+  .profile-handle {
+    margin-top:.45rem;
+    color:var(--dim);
+    font-family:var(--ff-mono);
+    font-size:.66rem;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+  }
+  .profile-bio {
+    color:var(--muted);
+    font-size:.98rem;
+    line-height:1.85;
+  }
+  .profile-stats {
+    display:grid;
+    grid-template-columns:repeat(3, minmax(0, 1fr));
+    gap:.75rem;
+  }
+  .profile-stat {
+    padding:1rem;
+    border-radius:22px;
+    border:1px solid rgba(255,255,255,.06);
+    background:rgba(255,255,255,.02);
+  }
+  .profile-stat strong {
+    display:block;
+    font-family:var(--ff-sans);
+    font-size:1.05rem;
+    font-weight:700;
+  }
+  .profile-stat span {
+    display:block;
+    margin-top:.3rem;
+    color:var(--dim);
+    font-family:var(--ff-sans);
+    font-size:.68rem;
+    font-weight:600;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+  }
+  .profile-edit { display:grid; gap:1rem; }
+  .avatar-row {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:1rem;
+    padding:1rem;
+    border-radius:22px;
+    border:1px solid rgba(255,255,255,.06);
+    background:rgba(255,255,255,.02);
+  }
+  .avatar-row strong {
+    display:block;
+    font-family:var(--ff-sans);
+    font-size:.98rem;
+    margin-bottom:.2rem;
+  }
+  .avatar-row p {
+    color:var(--muted);
+    font-size:.92rem;
+    line-height:1.65;
+  }
+  .profile-posts { display:grid; gap:1rem; }
+  .profile-post {
+    display:grid;
+    gap:.8rem;
+    padding:1.15rem;
+    border-radius:24px;
+    border:1px solid rgba(255,255,255,.06);
+    background:rgba(255,255,255,.02);
+  }
+  .profile-post-title {
+    font-family:var(--ff-sans);
+    font-size:1.12rem;
+    font-weight:700;
+    line-height:1.18;
+  }
+  .profile-post-title a {
+    color:inherit;
+    text-decoration:none;
+  }
+  .profile-post-title a:hover { color:var(--gold); }
+  .profile-post-meta {
+    color:var(--dim);
+    font-family:var(--ff-sans);
+    font-size:.72rem;
+    font-weight:600;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+  }
+  .profile-post-content {
+    color:var(--muted);
+    line-height:1.8;
+    white-space:pre-wrap;
+    word-break:break-word;
+  }
+  .profile-post-badge {
+    width:max-content;
+    padding:.3rem .65rem;
+    border-radius:999px;
+    border:1px solid rgba(98,214,196,.18);
+    background:rgba(98,214,196,.06);
+    color:var(--teal);
+    font-family:var(--ff-sans);
+    font-size:.66rem;
+    font-weight:700;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+  }
+
+  .crop-modal {
+    position:fixed;
+    inset:0;
+    z-index:500;
+    display:none;
+    align-items:center;
+    justify-content:center;
+    padding:1.5rem;
+    background:rgba(9,11,17,.78);
+    backdrop-filter:blur(14px);
+  }
+  .crop-modal.show { display:flex; }
+  .crop-card {
+    width:min(720px, 100%);
+    background:rgba(15,19,27,.96);
+    border:1px solid var(--border);
+    border-radius:30px;
+    box-shadow:var(--shadow);
+    overflow:hidden;
+  }
+  .crop-head,
+  .crop-foot {
+    padding:1.1rem 1.25rem;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:1rem;
+    border-bottom:1px solid rgba(255,255,255,.06);
+  }
+  .crop-foot {
+    border-top:1px solid rgba(255,255,255,.06);
+    border-bottom:none;
+  }
+  .crop-stage-wrap {
+    padding:1.25rem;
+    display:grid;
+    gap:1rem;
+  }
+  .crop-stage {
+    position:relative;
+    width:min(420px, 100%);
+    aspect-ratio:1;
+    margin:0 auto;
+    overflow:hidden;
+    border-radius:32px;
+    background:#0a0d14;
+    border:1px solid rgba(255,255,255,.06);
+    touch-action:none;
+  }
+  .crop-stage::after {
+    content:"";
+    position:absolute;
+    inset:0;
+    border:1px solid rgba(255,255,255,.28);
+    border-radius:32px;
+    pointer-events:none;
+    box-shadow:inset 0 0 0 999px rgba(9,11,17,.18);
+  }
+  .crop-image {
+    position:absolute;
+    top:50%;
+    left:50%;
+    user-select:none;
+    cursor:grab;
+    will-change:transform;
+  }
+  .crop-image.dragging { cursor:grabbing; }
+  .crop-controls {
+    display:grid;
+    gap:.65rem;
+  }
+  .crop-controls label {
+    margin:0;
+  }
+  .crop-controls input[type="range"] {
+    padding:0;
+    background:transparent;
+    box-shadow:none;
+  }
+
+  @media (max-width: 980px) {
+    .profile-layout { grid-template-columns:1fr; }
+  }
+
+  @media (max-width: 640px) {
+    .profile-stats { grid-template-columns:1fr; }
+    .avatar-row,
+    .crop-head,
+    .crop-foot { flex-direction:column; align-items:flex-start; }
+    .crop-foot button { width:100%; }
+  }
+</style>
+</head>
+<body class="app-shell">
+<nav id="main-nav"></nav>
+
+<div class="page-wrap">
+  <div class="profile-layout">
+    <aside class="profile-side">
+      <section class="profile-card" id="profile-card">
+        <div class="empty">Загрузка профиля...</div>
+      </section>
+
+      <section class="profile-edit" id="profile-edit" style="display:none">
+        <div class="section-label">Настройки профиля</div>
+
+        <div class="avatar-row">
+          <div>
+            <strong>Фото профиля</strong>
+            <p>Выбери изображение и подгони кадр перед сохранением.</p>
+          </div>
+          <button class="btn-sm" type="button" onclick="document.getElementById('avatar-file-input').click()">Обновить фото</button>
+          <input type="file" id="avatar-file-input" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+
+        <div class="form-group">
+          <label>Отображаемое имя</label>
+          <input type="text" id="edit-display-name" maxlength="100">
+        </div>
+        <div class="form-group">
+          <label>Био</label>
+          <textarea id="edit-bio" rows="5" maxlength="500"></textarea>
+        </div>
+        <div style="display:flex;gap:.75rem;flex-wrap:wrap">
+          <button class="btn-primary-sm" style="flex:1;min-width:180px" onclick="saveProfile()">Сохранить профиль</button>
+          <button class="btn-sm" style="flex:1;min-width:180px" onclick="loadProfile()">Сбросить изменения</button>
+        </div>
+      </section>
+    </aside>
+
+    <main class="profile-posts">
+      <div class="section-label">Публикации</div>
+      <div id="posts-list"><div class="empty">Загрузка публикаций...</div></div>
+    </main>
+  </div>
+</div>
+
+<div class="crop-modal" id="crop-modal">
+  <div class="crop-card">
+    <div class="crop-head">
+      <div>
+        <div class="section-label" style="margin-bottom:.25rem">Обрезка</div>
+        <div style="color:var(--muted);line-height:1.65">Подгони кадр и сохрани квадратный аватар.</div>
+      </div>
+      <button class="btn-sm" type="button" onclick="closeCropModal()">Закрыть</button>
+    </div>
+    <div class="crop-stage-wrap">
+      <div class="crop-stage" id="crop-stage">
+        <img id="crop-image" class="crop-image" alt="Crop preview" draggable="false">
+      </div>
+      <div class="crop-controls">
+        <label for="crop-zoom">Масштаб</label>
+        <input id="crop-zoom" type="range" min="1" max="3" step="0.01" value="1">
+      </div>
+    </div>
+    <div class="crop-foot">
+      <div style="color:var(--dim);font-size:.88rem">После сохранения изображение сразу загрузится в профиль.</div>
+      <button class="btn-primary-sm" type="button" id="crop-save-btn" onclick="saveCroppedAvatar()">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/api.js"></script>
+<script>
+  let cropState = {
+    fileName: "avatar.png",
+    image: null,
+    offsetX: 0,
+    offsetY: 0,
+    scale: 1,
+    minScale: 1,
+    dragging: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    baseX: 0,
+    baseY: 0,
+  };
+
+  function renderProfile(profile) {
+    document.title = `${profile.display_name || profile.username} — Saturn`;
+    document.getElementById("profile-card").innerHTML = `
+      <div class="profile-hero">
+        <div class="profile-avatar">${avatarMarkup(profile)}</div>
+        ${accountBadge(profile.account_type)}
+      </div>
+      <div>
+        <div class="profile-name">${escHtml(profile.display_name || profile.username)}</div>
+        <div class="profile-handle">@${escHtml(profile.username)}</div>
+      </div>
+      <div class="profile-bio">${escHtml(profile.bio || "Пока без описания.")}</div>
+      <div class="profile-stats">
+        <div class="profile-stat"><strong>${profile.posts_count}</strong><span>Постов</span></div>
+        <div class="profile-stat"><strong>${profile.reputation}</strong><span>Репутация</span></div>
+        <div class="profile-stat"><strong>${profile.tokens}</strong><span>Токены</span></div>
+      </div>
+    `;
+  }
+
+  function renderPosts(posts) {
+    const postsList = document.getElementById("posts-list");
+    if (!posts.length) {
+      postsList.innerHTML = '<div class="empty">Публикаций пока нет.</div>';
+      return;
+    }
+
+    postsList.innerHTML = posts.map((post) => `
+      <article class="profile-post">
+        <div class="profile-post-title"><a href="/post?id=${post.id}">${escHtml(post.title || "Без названия")}</a></div>
+        <div class="profile-post-meta">${formatDate(post.created_at)} · ${post.likes} likes · ${post.comments_count || 0} comments</div>
+        ${post.ai_assisted ? '<div class="profile-post-badge">AI</div>' : ""}
+        <div class="profile-post-content">${escHtml((post.content || "").slice(0, 320))}${(post.content || "").length > 320 ? "..." : ""}</div>
+      </article>
+    `).join("");
+  }
+
+  async function loadProfile() {
+    const me = API.getUser();
+    const params = new URLSearchParams(window.location.search);
+    const username = params.get("u") || me?.username;
+    if (!username) {
+      window.location.href = "/login";
+      return;
+    }
+
+    try {
+      const [profile, posts] = await Promise.all([
+        API.getProfile(username),
+        API.getUserPosts(username),
+      ]);
+
+      renderProfile(profile);
+      renderPosts(posts);
+
+      if (me && me.username === profile.username) {
+        document.getElementById("profile-edit").style.display = "grid";
+        document.getElementById("edit-display-name").value = profile.display_name || "";
+        document.getElementById("edit-bio").value = profile.bio || "";
+      } else {
+        document.getElementById("profile-edit").style.display = "none";
+      }
+    } catch (e) {
+      toast(e.detail || "Профиль недоступен", "error");
+    }
+  }
+
+  async function saveProfile() {
+    try {
+      const updated = await API.updateMe({
+        display_name: document.getElementById("edit-display-name").value.trim(),
+        bio: document.getElementById("edit-bio").value.trim(),
+      });
+      API.setUser(updated);
+      toast("Профиль обновлён", "success");
+      await loadProfile();
+    } catch (e) {
+      toast(e.detail || "Не удалось сохранить профиль", "error");
+    }
+  }
+
+  function clampCropOffsets() {
+    if (!cropState.image) return;
+    const stage = document.getElementById("crop-stage");
+    const frame = stage.clientWidth;
+    const displayW = cropState.image.naturalWidth * cropState.scale;
+    const displayH = cropState.image.naturalHeight * cropState.scale;
+
+    const maxX = Math.max(0, (displayW - frame) / 2);
+    const maxY = Math.max(0, (displayH - frame) / 2);
+
+    cropState.offsetX = Math.min(maxX, Math.max(-maxX, cropState.offsetX));
+    cropState.offsetY = Math.min(maxY, Math.max(-maxY, cropState.offsetY));
+  }
+
+  function paintCropImage() {
+    if (!cropState.image) return;
+    clampCropOffsets();
+    const image = document.getElementById("crop-image");
+    image.src = cropState.image.src;
+    image.style.transform = `translate(calc(-50% + ${cropState.offsetX}px), calc(-50% + ${cropState.offsetY}px)) scale(${cropState.scale})`;
+  }
+
+  function closeCropModal() {
+    document.getElementById("crop-modal").classList.remove("show");
+    cropState.image = null;
+    cropState.dragging = false;
+    document.getElementById("avatar-file-input").value = "";
+  }
+
+  function openCropModal(source, fileName) {
+    const stage = document.getElementById("crop-stage");
+    const modal = document.getElementById("crop-modal");
+    const image = new Image();
+    image.onload = () => {
+      modal.classList.add("show");
+      requestAnimationFrame(() => {
+        const frame = stage.clientWidth || 320;
+        cropState.image = image;
+        cropState.fileName = fileName || "avatar.png";
+        cropState.minScale = Math.max(frame / image.naturalWidth, frame / image.naturalHeight);
+        cropState.scale = cropState.minScale;
+        cropState.offsetX = 0;
+        cropState.offsetY = 0;
+
+        const zoom = document.getElementById("crop-zoom");
+        zoom.min = String(cropState.minScale);
+        zoom.max = String(cropState.minScale * 3);
+        zoom.step = String(cropState.minScale / 100);
+        zoom.value = String(cropState.scale);
+
+        paintCropImage();
+      });
+    };
+    image.src = source;
+  }
+
+  async function handleAvatarSelection(file) {
+    if (!file) return;
+    const allowed = ["image/png", "image/jpeg", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      toast("Поддерживаются JPG, PNG и WebP", "error");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => openCropModal(reader.result, file.name);
+    reader.readAsDataURL(file);
+  }
+
+  function setupCropInteractions() {
+    const stage = document.getElementById("crop-stage");
+    const image = document.getElementById("crop-image");
+    const zoom = document.getElementById("crop-zoom");
+    const input = document.getElementById("avatar-file-input");
+    const modal = document.getElementById("crop-modal");
+
+    input.addEventListener("change", () => handleAvatarSelection(input.files?.[0]));
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) closeCropModal();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && modal.classList.contains("show")) {
+        closeCropModal();
+      }
+    });
+
+    zoom.addEventListener("input", () => {
+      cropState.scale = Number(zoom.value);
+      paintCropImage();
+    });
+
+    stage.addEventListener("pointerdown", (event) => {
+      if (!cropState.image) return;
+      cropState.dragging = true;
+      cropState.pointerId = event.pointerId;
+      cropState.startX = event.clientX;
+      cropState.startY = event.clientY;
+      cropState.baseX = cropState.offsetX;
+      cropState.baseY = cropState.offsetY;
+      image.classList.add("dragging");
+      stage.setPointerCapture(event.pointerId);
+    });
+
+    stage.addEventListener("pointermove", (event) => {
+      if (!cropState.dragging || event.pointerId !== cropState.pointerId) return;
+      cropState.offsetX = cropState.baseX + (event.clientX - cropState.startX);
+      cropState.offsetY = cropState.baseY + (event.clientY - cropState.startY);
+      paintCropImage();
+    });
+
+    function releasePointer(event) {
+      if (event.pointerId !== cropState.pointerId) return;
+      cropState.dragging = false;
+      cropState.pointerId = null;
+      image.classList.remove("dragging");
+    }
+
+    stage.addEventListener("pointerup", releasePointer);
+    stage.addEventListener("pointercancel", releasePointer);
+  }
+
+  function buildCroppedBlob() {
+    return new Promise((resolve) => {
+      const stage = document.getElementById("crop-stage");
+      const frame = stage.clientWidth;
+      const canvas = document.createElement("canvas");
+      canvas.width = 512;
+      canvas.height = 512;
+
+      const displayW = cropState.image.naturalWidth * cropState.scale;
+      const displayH = cropState.image.naturalHeight * cropState.scale;
+      const topLeftX = (frame - displayW) / 2 + cropState.offsetX;
+      const topLeftY = (frame - displayH) / 2 + cropState.offsetY;
+
+      const sx = Math.max(0, -topLeftX / cropState.scale);
+      const sy = Math.max(0, -topLeftY / cropState.scale);
+      const sw = Math.min(cropState.image.naturalWidth, frame / cropState.scale);
+      const sh = Math.min(cropState.image.naturalHeight, frame / cropState.scale);
+
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(cropState.image, sx, sy, sw, sh, 0, 0, 512, 512);
+      canvas.toBlob((blob) => resolve(blob), "image/png", 0.95);
+    });
+  }
+
+  async function saveCroppedAvatar() {
+    if (!cropState.image) return;
+
+    const button = document.getElementById("crop-save-btn");
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner"></span>';
+    try {
+      const blob = await buildCroppedBlob();
+      if (!blob) throw new Error("Не удалось подготовить изображение");
+      const file = new File([blob], "avatar.png", { type: "image/png" });
+      const updated = await API.uploadAvatar(file);
+      API.setUser(updated);
+      closeCropModal();
+      toast("Фото профиля обновлено", "success");
+      await loadProfile();
+    } catch (error) {
+      toast(error.detail || error.message || "Не удалось сохранить изображение", "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "Сохранить";
+    }
+  }
+
+  async function initPage() {
+    await API.bootstrapSession();
+    initNav("profile");
+    setupCropInteractions();
+    await loadProfile();
+  }
+
+  initPage();
+</script>
+</body>
+</html>

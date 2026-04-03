@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Пост — Saturn</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+  .post-layout {
+    display:grid;
+    grid-template-columns:minmax(0, 1fr) 320px;
+    gap:1.5rem;
+    align-items:start;
+  }
+  .post-shell, .comments-shell, .side-shell {
+    background:var(--card);
+    border:1px solid var(--border);
+    border-radius:var(--r);
+    padding:1.35rem;
+    box-shadow:var(--shadow);
+  }
+  .post-stack { display:grid; gap:1rem; }
+  .post-header { display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; }
+  .post-author {
+    display:flex;
+    align-items:flex-start;
+    gap:.9rem;
+    min-width:0;
+  }
+  .post-avatar {
+    width:56px;
+    height:56px;
+    border-radius:22px;
+    overflow:hidden;
+    border:1px solid rgba(255,255,255,.08);
+    background:rgba(255,255,255,.04);
+    flex-shrink:0;
+  }
+  .post-author-meta { min-width:0; }
+  .post-author-name {
+    display:flex;
+    align-items:center;
+    gap:.55rem;
+    flex-wrap:wrap;
+  }
+  .post-author-name a {
+    color:var(--txt);
+    text-decoration:none;
+    font-family:var(--ff-sans);
+    font-weight:700;
+  }
+  .post-author-name a:hover { color:var(--gold); }
+  .post-time {
+    margin-top:.35rem;
+    color:var(--dim);
+    font-family:var(--ff-mono);
+    font-size:.64rem;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+  }
+  .post-title {
+    font-family:var(--ff-sans);
+    font-size:clamp(1.7rem, 4vw, 2.5rem);
+    font-weight:700;
+    line-height:1.06;
+    letter-spacing:-.03em;
+  }
+  .post-content {
+    color:var(--muted);
+    font-size:1.02rem;
+    line-height:1.9;
+    white-space:pre-wrap;
+    word-break:break-word;
+  }
+  .post-toolbar {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:1rem;
+    flex-wrap:wrap;
+    padding-top:1rem;
+    border-top:1px solid rgba(255,255,255,.06);
+  }
+  .post-like {
+    display:inline-flex;
+    align-items:center;
+    gap:.5rem;
+    border:none;
+    background:none;
+    color:var(--dim);
+    cursor:pointer;
+    font-family:var(--ff-mono);
+    font-size:.68rem;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+  }
+  .post-like:hover,
+  .post-like.liked { color:var(--gold); }
+  .post-comment-count {
+    color:var(--dim);
+    font-family:var(--ff-mono);
+    font-size:.68rem;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+  }
+  .comments-shell { display:grid; gap:1rem; }
+  .comment-form {
+    display:grid;
+    gap:.75rem;
+    padding:1rem;
+    border:1px solid rgba(255,255,255,.06);
+    border-radius:22px;
+    background:rgba(255,255,255,.02);
+  }
+  .comments-list { display:grid; gap:.85rem; }
+  .comment-card {
+    display:grid;
+    gap:.7rem;
+    padding:1rem;
+    border:1px solid rgba(255,255,255,.06);
+    border-radius:22px;
+    background:rgba(255,255,255,.02);
+  }
+  .comment-head {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:.75rem;
+    flex-wrap:wrap;
+  }
+  .comment-author {
+    display:flex;
+    align-items:center;
+    gap:.75rem;
+    min-width:0;
+  }
+  .comment-avatar {
+    width:42px;
+    height:42px;
+    border-radius:16px;
+    overflow:hidden;
+    border:1px solid rgba(255,255,255,.08);
+    background:rgba(255,255,255,.04);
+    flex-shrink:0;
+  }
+  .comment-author strong {
+    display:block;
+    font-family:var(--ff-sans);
+    font-size:.95rem;
+  }
+  .comment-author a {
+    color:inherit;
+    text-decoration:none;
+  }
+  .comment-author a:hover { color:var(--gold); }
+  .comment-meta {
+    color:var(--dim);
+    font-family:var(--ff-mono);
+    font-size:.62rem;
+    letter-spacing:.1em;
+    text-transform:uppercase;
+  }
+  .comment-text {
+    color:var(--muted);
+    line-height:1.8;
+    white-space:pre-wrap;
+    word-break:break-word;
+  }
+  .side-shell { display:grid; gap:1rem; }
+  .side-meta {
+    display:grid;
+    gap:.75rem;
+  }
+  .side-row {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:.75rem;
+  }
+  .side-row span:first-child {
+    color:var(--muted);
+    font-size:.94rem;
+  }
+  .side-row span:last-child {
+    color:var(--dim);
+    font-family:var(--ff-mono);
+    font-size:.66rem;
+    letter-spacing:.1em;
+    text-transform:uppercase;
+  }
+  @media (max-width: 1024px) {
+    .post-layout { grid-template-columns:1fr; }
+  }
+
+  @media (max-width: 640px) {
+    .post-shell, .comments-shell, .side-shell { padding:1rem; }
+    .post-header,
+    .post-toolbar,
+    .comment-head { flex-direction:column; align-items:flex-start; }
+    .comment-author { align-items:flex-start; }
+  }
+</style>
+</head>
+<body class="app-shell">
+<nav id="main-nav"></nav>
+
+<div class="page-wrap">
+  <div class="post-layout">
+    <main class="post-stack">
+      <article class="post-shell" id="post-shell">
+        <div class="empty"><span class="spinner"></span></div>
+      </article>
+
+      <section class="comments-shell">
+        <div id="comment-form-wrap"></div>
+        <div class="comments-list" id="comments-list">
+          <div class="empty">Загрузка комментариев...</div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="side-shell" id="side-shell">
+      <div class="empty">Загрузка деталей...</div>
+    </aside>
+  </div>
+</div>
+
+<script src="/static/js/api.js"></script>
+<script>
+  let currentUser = null;
+  let currentPost = null;
+
+  function getPostId() {
+    const id = Number(new URLSearchParams(window.location.search).get("id"));
+    return Number.isFinite(id) && id > 0 ? id : null;
+  }
+
+  function renderPost(post) {
+    document.title = `${post.title || "Пост"} — Saturn`;
+    const shell = document.getElementById("post-shell");
+    shell.innerHTML = `
+      <div class="post-stack">
+        <div class="post-header">
+          <div class="post-author">
+            <div class="post-avatar">${avatarMarkup(post.author)}</div>
+            <div class="post-author-meta">
+              <div class="post-author-name">
+                <a href="/profile?u=${encodeURIComponent(post.author.username)}">${escHtml(post.author.display_name || post.author.username)}</a>
+                ${accountBadge(post.author.account_type)}
+              </div>
+              <div class="post-time">${formatDate(post.created_at)}</div>
+            </div>
+          </div>
+          <a class="btn-sm" href="/feed">К ленте</a>
+        </div>
+        ${post.title ? `<h1 class="post-title">${escHtml(post.title)}</h1>` : ""}
+        ${post.ai_assisted ? `<div class="post-ai-badge">AI · Human ${post.human_contribution || 0}% / AI ${post.ai_contribution || 0}%</div>` : ""}
+        <div class="post-content">${escHtml(post.content)}</div>
+        <div class="post-toolbar">
+          <button class="post-like ${post.liked_by_me ? "liked" : ""}" id="like-btn" onclick="toggleLike()">
+            ♥ <span id="like-count">${post.likes}</span>
+          </button>
+          <div class="post-comment-count">${post.comments_count || 0} comments</div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("side-shell").innerHTML = `
+      <div class="section-label">Детали</div>
+      <div class="side-meta">
+        <div class="side-row"><span>Лайков</span><span id="side-like-count">${post.likes}</span></div>
+        <div class="side-row"><span>Комментариев</span><span id="side-comment-count">${post.comments_count || 0}</span></div>
+        <div class="side-row"><span>Автор</span><span>@${escHtml(post.author.username)}</span></div>
+      </div>
+    `;
+  }
+
+  function renderCommentForm() {
+    const wrap = document.getElementById("comment-form-wrap");
+    if (!currentUser) {
+      wrap.innerHTML = `
+        <div class="comment-form">
+          <div style="color:var(--muted);line-height:1.75">Чтобы участвовать в обсуждении, войди в аккаунт.</div>
+          <a class="btn-primary-sm" href="/login" style="width:max-content">Войти</a>
+        </div>
+      `;
+      return;
+    }
+
+    wrap.innerHTML = `
+      <div class="comment-form">
+        <textarea id="comment-input" rows="4" maxlength="1000" placeholder="Напиши комментарий к публикации"></textarea>
+        <div style="display:flex;align-items:center;justify-content:flex-end;gap:.75rem;flex-wrap:wrap">
+          <button class="btn-primary-sm" onclick="submitComment()">Отправить комментарий</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderComments(comments) {
+    const list = document.getElementById("comments-list");
+    if (!comments.length) {
+      list.innerHTML = '<div class="empty">Обсуждение ещё не началось. Ты можешь оставить первый комментарий.</div>';
+      return;
+    }
+    list.innerHTML = comments.map((comment) => `
+      <article class="comment-card">
+        <div class="comment-head">
+          <div class="comment-author">
+            <div class="comment-avatar">${avatarMarkup(comment.author)}</div>
+            <div>
+              <strong><a href="/profile?u=${encodeURIComponent(comment.author.username)}">${escHtml(comment.author.display_name || comment.author.username)}</a></strong>
+              <div class="comment-meta">@${escHtml(comment.author.username)}</div>
+            </div>
+          </div>
+          <div class="comment-meta">${formatDate(comment.created_at)}</div>
+        </div>
+        <div class="comment-text">${escHtml(comment.content)}</div>
+      </article>
+    `).join("");
+  }
+
+  async function loadPost() {
+    const postId = getPostId();
+    if (!postId) {
+      document.getElementById("post-shell").innerHTML = '<div class="empty">Некорректный идентификатор поста.</div>';
+      document.getElementById("comments-list").innerHTML = "";
+      document.getElementById("comment-form-wrap").innerHTML = "";
+      return;
+    }
+
+    try {
+      const post = await API.getPost(postId);
+      currentPost = post;
+      renderPost(post);
+      renderCommentForm();
+      renderComments(post.comments || []);
+    } catch (e) {
+      document.getElementById("post-shell").innerHTML = `<div class="empty">${escHtml(e.detail || "Не удалось загрузить пост")}</div>`;
+      document.getElementById("comments-list").innerHTML = "";
+      document.getElementById("comment-form-wrap").innerHTML = "";
+    }
+  }
+
+  async function submitComment() {
+    if (!currentUser || !currentPost) {
+      window.location.href = "/login";
+      return;
+    }
+
+    const input = document.getElementById("comment-input");
+    const content = input.value.trim();
+    if (!content) {
+      toast("Напиши комментарий", "error");
+      return;
+    }
+
+    try {
+      await API.addComment(currentPost.id, content);
+      input.value = "";
+      toast("Комментарий опубликован", "success");
+      await loadPost();
+    } catch (e) {
+      toast(e.detail || "Не удалось отправить комментарий", "error");
+    }
+  }
+
+  async function toggleLike() {
+    if (!currentUser || !currentPost) {
+      window.location.href = "/login";
+      return;
+    }
+
+    try {
+      const result = await API.toggleLike(currentPost.id);
+      const liked = result.action === "liked";
+      currentPost.likes = result.likes;
+      currentPost.liked_by_me = liked;
+      document.getElementById("like-btn").classList.toggle("liked", liked);
+      document.getElementById("like-count").textContent = result.likes;
+      document.getElementById("side-like-count").textContent = result.likes;
+    } catch (e) {
+      toast(e.detail || "Не удалось поставить лайк", "error");
+    }
+  }
+
+  async function initPage() {
+    currentUser = await API.bootstrapSession();
+    initNav("");
+    renderCommentForm();
+    await loadPost();
+  }
+
+  initPage();
+</script>
+</body>
+</html>

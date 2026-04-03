@@ -1,220 +1,395 @@
-/* ═══════════════════════════════════════════════════════════
-   Saturn — shared API client & utilities
-   ═══════════════════════════════════════════════════════════ */
-
 const API = (() => {
-  const BASE = '/api';
+  const BASE = "/api";
+  const LEGACY_ACCESS_TOKEN_KEY = "saturn_token";
+  const LEGACY_REFRESH_TOKEN_KEY = "saturn_refresh";
+  const USER_CACHE_KEY = "saturn_user";
 
-  function getToken() { return localStorage.getItem('saturn_token'); }
-  function setTokens(access, refresh) {
-    localStorage.setItem('saturn_token', access);
-    localStorage.setItem('saturn_refresh', refresh);
+  function clearLegacyTokens() {
+    localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
+    localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
   }
-  function clearTokens() {
-    localStorage.removeItem('saturn_token');
-    localStorage.removeItem('saturn_refresh');
-    localStorage.removeItem('saturn_user');
-  }
+
+  function getToken() { return null; }
+  function getRefreshToken() { return null; }
+  function setTokens() { clearLegacyTokens(); }
   function getUser() {
-    const u = localStorage.getItem('saturn_user');
-    return u ? JSON.parse(u) : null;
+    const user = localStorage.getItem(USER_CACHE_KEY);
+    if (!user) return null;
+    try {
+      return JSON.parse(user);
+    } catch {
+      localStorage.removeItem(USER_CACHE_KEY);
+      return null;
+    }
   }
-  function setUser(u) { localStorage.setItem('saturn_user', JSON.stringify(u)); }
+  function setUser(user) {
+    if (!user) {
+      localStorage.removeItem(USER_CACHE_KEY);
+      return;
+    }
+    localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+  }
+  function clearSession() {
+    clearLegacyTokens();
+    localStorage.removeItem(USER_CACHE_KEY);
+  }
+
+  async function parseResponse(res) {
+    if (res.status === 204) return null;
+    const text = await res.text();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { detail: text };
+    }
+  }
 
   async function refreshTokens() {
-    const refreshToken = localStorage.getItem('saturn_refresh');
-    if (!refreshToken) return null;
-
-    const res = await fetch(BASE + '/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refreshToken }),
+    const res = await fetch(BASE + "/auth/refresh", {
+      method: "POST",
+      credentials: "same-origin",
     });
-
     if (!res.ok) return null;
-    const data = await res.json();
-    setTokens(data.access_token, data.refresh_token);
-    return data.access_token;
+    const payload = await parseResponse(res);
+    clearLegacyTokens();
+    return payload;
   }
 
-  function buildHeaders(opts = {}, token = null) {
-    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+  function buildHeaders(opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    if (!(opts.body instanceof FormData) && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
     return headers;
   }
 
-  async function request(path, opts = {}) {
-    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-    const token = getToken();
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
-    const res = await fetch(BASE + path, { ...opts, headers });
-
-    if (res.status === 401) {
-      const refreshed = await refreshTokens();
-      if (refreshed) {
-        const retryHeaders = buildHeaders(opts, refreshed);
-        const retry = await fetch(BASE + path, { ...opts, headers: retryHeaders });
-        if (!retry.ok) throw await retry.json();
-        return retry.status === 204 ? null : retry.json();
-      }
-      clearTokens();
-      window.location.href = '/login';
-      return;
-    }
-
-    if (res.status === 204) return null;
-    const json = await res.json();
-    if (!res.ok) throw json;
-    return json;
-  }
-
-  async function authenticatedFetch(path, opts = {}) {
-    let token = getToken();
-    const doFetch = (authToken) => fetch(BASE + path, {
+  async function request(path, opts = {}, retry = true, redirectOnAuthFail = true) {
+    const headers = buildHeaders(opts);
+    const res = await fetch(BASE + path, {
       ...opts,
-      headers: buildHeaders(opts, authToken),
+      headers,
+      credentials: "same-origin",
     });
 
-    let res = await doFetch(token);
-    if (res.status !== 401) return res;
-
-    const refreshed = await refreshTokens();
-    if (!refreshed) {
-      clearTokens();
-      window.location.href = '/login';
-      return res;
+    if (res.status === 401 && retry) {
+      const refreshed = await refreshTokens();
+      if (refreshed) return request(path, opts, false, redirectOnAuthFail);
+      clearSession();
+      if (redirectOnAuthFail) {
+        window.location.href = "/login";
+        return null;
+      }
     }
 
-    token = refreshed;
-    res = await doFetch(token);
-    if (res.status === 401) {
-      clearTokens();
-      window.location.href = '/login';
+    const payload = await parseResponse(res);
+    if (!res.ok) throw payload || { detail: "Request failed" };
+    return payload;
+  }
+
+  async function authenticatedFetch(path, opts = {}, retry = true, redirectOnAuthFail = true) {
+    const headers = buildHeaders(opts);
+    const res = await fetch(BASE + path, {
+      ...opts,
+      headers,
+      credentials: "same-origin",
+    });
+    if (res.status === 401 && retry) {
+      const refreshed = await refreshTokens();
+      if (refreshed) return authenticatedFetch(path, opts, false, redirectOnAuthFail);
+      clearSession();
+      if (redirectOnAuthFail) {
+        window.location.href = "/login";
+        return null;
+      }
     }
     return res;
   }
 
   return {
-    // Auth
     async register(data) {
-      const r = await request('/auth/register', { method: 'POST', body: JSON.stringify(data) });
-      setTokens(r.access_token, r.refresh_token);
-      const me = await request('/auth/me');
+      await request("/auth/register", { method: "POST", body: JSON.stringify(data) });
+      const me = await request("/auth/me");
       setUser(me);
       return me;
     },
     async login(username, password) {
-      const r = await request('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
-      setTokens(r.access_token, r.refresh_token);
-      const me = await request('/auth/me');
+      await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+      const me = await request("/auth/me");
       setUser(me);
       return me;
     },
-    logout() { clearTokens(); window.location.href = '/login'; },
-    async me() {
-      const u = await request('/auth/me');
-      setUser(u); return u;
+    async logout() {
+      try {
+        await request("/auth/logout", { method: "POST" });
+      } finally {
+        clearSession();
+        window.location.href = "/login";
+      }
+    },
+    async me(options = {}) {
+      const me = await request("/auth/me", {}, true, options.redirectOnAuthFail ?? true);
+      setUser(me);
+      return me;
+    },
+    async bootstrapSession() {
+      try {
+        return await this.me({ redirectOnAuthFail: false });
+      } catch {
+        clearSession();
+        return null;
+      }
     },
     async updateMe(data) {
-      const u = await request('/auth/me', { method: 'PATCH', body: JSON.stringify(data) });
-      setUser(u); return u;
+      const me = await request("/auth/me", { method: "PATCH", body: JSON.stringify(data) });
+      setUser(me);
+      return me;
+    },
+    async uploadAvatar(file) {
+      const body = new FormData();
+      body.append("file", file);
+      const me = await request("/auth/me/avatar", { method: "POST", body });
+      setUser(me);
+      return me;
     },
     async getProfile(username) { return request(`/auth/users/${username}`); },
+    async getUserPosts(username) { return request(`/auth/users/${username}/posts`); },
 
-    // Posts
     async getFeed(skip = 0, limit = 20) { return request(`/posts/?skip=${skip}&limit=${limit}`); },
-    async createPost(data) { return request('/posts/', { method: 'POST', body: JSON.stringify(data) }); },
+    async createPost(data) { return request("/posts/", { method: "POST", body: JSON.stringify(data) }); },
     async getPost(id) { return request(`/posts/${id}`); },
-    async updatePost(id, data) { return request(`/posts/${id}`, { method: 'PATCH', body: JSON.stringify(data) }); },
-    async deletePost(id) { return request(`/posts/${id}`, { method: 'DELETE' }); },
-    async toggleLike(id) { return request(`/posts/${id}/like`, { method: 'POST' }); },
-    async addComment(postId, content) { return request(`/posts/${postId}/comments`, { method: 'POST', body: JSON.stringify({ content }) }); },
-
-    // Chat
-    async getRooms() { return request('/chat/rooms'); },
-    async createRoom(data) { return request('/chat/rooms', { method: 'POST', body: JSON.stringify(data) }); },
-    async getMessages(roomId, skip = 0) { return request(`/chat/rooms/${roomId}/messages?skip=${skip}&limit=50`); },
-
-    // Collab
-    async getSessions() { return request('/collab/sessions'); },
-    async createSession(title) { return request('/collab/sessions', { method: 'POST', body: JSON.stringify({ title }) }); },
-    async getSession(id) { return request(`/collab/sessions/${id}`); },
-    async updateSession(id, data) { return request(`/collab/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(data) }); },
-    async deleteSession(id) { return request(`/collab/sessions/${id}`, { method: 'DELETE' }); },
-    async getSessionHistory(id) { return request(`/collab/sessions/${id}/history`); },
-    async promptAI(sessionId, prompt, currentContent) {
-      return authenticatedFetch(`/collab/sessions/${sessionId}/prompt`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, current_content: currentContent }),
-      });
+    async updatePost(id, data) { return request(`/posts/${id}`, { method: "PATCH", body: JSON.stringify(data) }); },
+    async deletePost(id) { return request(`/posts/${id}`, { method: "DELETE" }); },
+    async toggleLike(id) { return request(`/posts/${id}/like`, { method: "POST" }); },
+    async addComment(postId, content) {
+      return request(`/posts/${postId}/comments`, { method: "POST", body: JSON.stringify({ content }) });
     },
     async getComments(postId) { return request(`/posts/${postId}/comments`); },
 
-    // Utils
-    getToken, getUser, setUser, isLoggedIn: () => !!getToken(),
+    async getRooms() { return request("/chat/rooms"); },
+    async createRoom(data) { return request("/chat/rooms", { method: "POST", body: JSON.stringify(data) }); },
+    async getMessages(roomId, skip = 0) { return request(`/chat/rooms/${roomId}/messages?skip=${skip}&limit=50`); },
+
+    async getSessions() { return request("/collab/sessions"); },
+    async createSession(title) {
+      return request("/collab/sessions", { method: "POST", body: JSON.stringify({ title }) });
+    },
+    async getSession(id) { return request(`/collab/sessions/${id}`); },
+    async updateSession(id, data) {
+      return request(`/collab/sessions/${id}`, { method: "PATCH", body: JSON.stringify(data) });
+    },
+    async deleteSession(id) { return request(`/collab/sessions/${id}`, { method: "DELETE" }); },
+    async getSessionHistory(id) { return request(`/collab/sessions/${id}/history`); },
+    async getSessionVersions(id) { return request(`/collab/sessions/${id}/versions`); },
+    async rollbackSession(id, versionId) {
+      return request(`/collab/sessions/${id}/rollback/${versionId}`, { method: "POST" });
+    },
+    async promptAI(sessionId, prompt, currentContent) {
+      return authenticatedFetch(`/collab/sessions/${sessionId}/prompt`, {
+        method: "POST",
+        body: JSON.stringify({ prompt, current_content: currentContent }),
+      });
+    },
+
+    async search(query, limit = 5) {
+      return request(`/search/?q=${encodeURIComponent(query)}&limit=${limit}`);
+    },
+    async getNotifications(unreadOnly = false) {
+      return request(`/notifications/?unread_only=${String(unreadOnly)}`);
+    },
+    async markNotificationRead(id) {
+      return request(`/notifications/${id}/read`, { method: "POST" });
+    },
+    async markAllNotificationsRead() {
+      return request("/notifications/read-all", { method: "POST" });
+    },
+
+    getToken,
+    getRefreshToken,
+    setTokens,
+    getUser,
+    setUser,
+    clearSession,
+    isLoggedIn: () => !!getUser(),
   };
 })();
 
-/* ── UI Utilities ─────────────────────────────────────────── */
-
-function toast(msg, type = 'info') {
-  const el = document.createElement('div');
+function toast(msg, type = "info") {
+  const el = document.createElement("div");
   el.className = `toast toast-${type}`;
   el.textContent = msg;
   document.body.appendChild(el);
-  requestAnimationFrame(() => el.classList.add('show'));
-  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, 3000);
+  requestAnimationFrame(() => el.classList.add("show"));
+  setTimeout(() => {
+    el.classList.remove("show");
+    setTimeout(() => el.remove(), 400);
+  }, 3200);
 }
 
 function formatDate(iso) {
   const d = new Date(iso);
   const now = new Date();
   const diff = (now - d) / 1000;
-  if (diff < 60) return 'только что';
+  if (diff < 60) return "только что";
   if (diff < 3600) return `${Math.floor(diff / 60)} мин. назад`;
   if (diff < 86400) return `${Math.floor(diff / 3600)} ч. назад`;
-  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  return d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
 }
 
 function accountBadge(type) {
   const map = {
-    human:  { label: 'Human',  color: '#c8a84b' },
-    ai:     { label: 'AI',     color: '#2dd4bf' },
-    dao:    { label: 'DAO',    color: '#a78bfa' },
+    human: { label: "Human", color: "#c8a84b" },
+    ai: { label: "AI", color: "#2dd4bf" },
+    dao: { label: "DAO", color: "#a78bfa" },
   };
-  const b = map[type] || map.human;
-  return `<span class="badge" style="--bc:${b.color}">${b.label}</span>`;
+  const badge = map[type] || map.human;
+  return `<span class="badge" style="--bc:${badge.color}">${badge.label}</span>`;
+}
+
+function escHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function avatarInitial(user) {
+  return escHtml((user?.display_name || user?.username || "?").charAt(0).toUpperCase());
+}
+
+function avatarMarkup(user, className = "avatar-shell") {
+  if (user?.avatar_url) {
+    return `<img src="${escHtml(user.avatar_url)}" alt="${escHtml(user.display_name || user.username)}" class="${className} avatar-image">`;
+  }
+  return `<span class="${className} avatar-fallback">${avatarInitial(user)}</span>`;
+}
+
+function readyPage() {
+  requestAnimationFrame(() => {
+    document.body.classList.add("page-ready");
+  });
 }
 
 function requireAuth() {
-  if (!API.isLoggedIn()) { window.location.href = '/login'; return false; }
+  if (!API.isLoggedIn()) {
+    window.location.href = "/login";
+    return false;
+  }
   return true;
+}
+
+async function renderNotifications() {
+  const body = document.getElementById("notifications-body");
+  const badge = document.getElementById("notifications-badge");
+  if (!body || !badge || !API.isLoggedIn()) return;
+
+  try {
+    const notifications = await API.getNotifications(true);
+    badge.textContent = notifications.length ? String(notifications.length) : "";
+    badge.style.display = notifications.length ? "inline-flex" : "none";
+    if (!notifications.length) {
+      body.innerHTML = '<div class="panel-empty">Пока ничего нового</div>';
+      return;
+    }
+    body.innerHTML = notifications.map((item) => `
+      <button class="notification-item" data-id="${item.id}" data-link="${item.link || ''}">
+        <div class="notification-title">${escHtml(item.title)}</div>
+        <div class="notification-text">${escHtml(item.body)}</div>
+        <div class="notification-time">${formatDate(item.created_at)}</div>
+      </button>
+    `).join("");
+    body.querySelectorAll(".notification-item").forEach((button) => {
+      button.addEventListener("click", async () => {
+        await API.markNotificationRead(button.dataset.id);
+        const link = button.dataset.link;
+        if (link) {
+          window.location.href = link;
+          return;
+        }
+        await renderNotifications();
+      });
+    });
+  } catch (error) {
+    body.innerHTML = '<div class="panel-empty">Не удалось загрузить уведомления</div>';
+  }
 }
 
 function initNav(activePage) {
   const user = API.getUser();
-  const nav = document.getElementById('main-nav');
+  const nav = document.getElementById("main-nav");
   if (!nav) return;
+
   nav.innerHTML = `
     <a href="/" class="nav-logo"><span class="ring-icon"></span>SATURN</a>
-    <div class="nav-center">
-      <a href="/feed" class="${activePage === 'feed' ? 'active' : ''}">Лента</a>
-      <a href="/chat" class="${activePage === 'chat' ? 'active' : ''}">Чат</a>
-      <a href="/editor" class="${activePage === 'editor' ? 'active' : ''}">Редактор</a>
+    <button class="nav-menu-btn" id="nav-menu-btn" aria-label="Открыть меню">☰</button>
+    <div class="nav-center" id="nav-center">
+      <a href="/feed" class="${activePage === "feed" ? "active" : ""}">Лента</a>
+      <a href="/chat" class="${activePage === "chat" ? "active" : ""}">Чат</a>
+      <a href="/editor" class="${activePage === "editor" ? "active" : ""}">Редактор</a>
+      ${user ? `<a href="/profile?u=${encodeURIComponent(user.username)}" class="${activePage === "profile" ? "active" : ""}">Профиль</a>` : ""}
     </div>
     <div class="nav-right">
       ${user ? `
-        <span class="nav-user">${accountBadge(user.account_type)}<span>@${user.username}</span></span>
-        <button class="btn-sm" onclick="API.logout()">Выйти</button>
+        <button class="icon-btn" id="notifications-toggle" aria-label="Уведомления">
+          ⚡ <span class="notif-badge" id="notifications-badge" style="display:none"></span>
+        </button>
+        <a href="/profile?u=${encodeURIComponent(user.username)}" class="nav-user-link">${accountBadge(user.account_type)}<span>@${user.username}</span></a>
+        <button class="btn-sm" id="logout-btn">Выйти</button>
       ` : `
         <a href="/login" class="btn-sm">Войти</a>
         <a href="/register" class="btn-primary-sm">Регистрация</a>
       `}
     </div>
+    <div class="notifications-panel" id="notifications-panel">
+      <div class="panel-head">
+        <span>Уведомления</span>
+        <button class="btn-sm" id="notifications-read-all">Прочитать всё</button>
+      </div>
+      <div id="notifications-body" class="notifications-body"></div>
+    </div>
   `;
-  window.addEventListener('scroll', () => {
-    nav.classList.toggle('scrolled', window.scrollY > 20);
+
+  const menuBtn = document.getElementById("nav-menu-btn");
+  const navCenter = document.getElementById("nav-center");
+  if (menuBtn && navCenter) {
+    menuBtn.addEventListener("click", () => navCenter.classList.toggle("open"));
+  }
+
+  const logoutBtn = document.getElementById("logout-btn");
+  if (logoutBtn) logoutBtn.addEventListener("click", () => API.logout());
+
+  const notificationsPanel = document.getElementById("notifications-panel");
+  const notificationsToggle = document.getElementById("notifications-toggle");
+  const notificationsReadAll = document.getElementById("notifications-read-all");
+  if (notificationsToggle && notificationsPanel) {
+    notificationsToggle.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      notificationsPanel.classList.toggle("show");
+      if (notificationsPanel.classList.contains("show")) {
+        await renderNotifications();
+      }
+    });
+    document.addEventListener("click", (event) => {
+      if (!notificationsPanel.contains(event.target) && event.target !== notificationsToggle) {
+        notificationsPanel.classList.remove("show");
+      }
+    });
+  }
+  if (notificationsReadAll) {
+    notificationsReadAll.addEventListener("click", async () => {
+      await API.markAllNotificationsRead();
+      await renderNotifications();
+    });
+  }
+
+  window.addEventListener("scroll", () => {
+    nav.classList.toggle("scrolled", window.scrollY > 20);
   });
+  nav.classList.toggle("scrolled", window.scrollY > 20);
+
+  if (user) renderNotifications();
+  readyPage();
 }
