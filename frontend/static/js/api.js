@@ -56,10 +56,18 @@ const API = (() => {
     return payload;
   }
 
-  async function request(path, opts = {}, retry = true, redirectOnAuthFail = true) {
-    const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  function buildHeaders(opts = {}) {
+    const headers = { ...(opts.headers || {}) };
+    if (!(opts.body instanceof FormData) && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
+    return headers;
+  }
+
+  async function request(path, opts = {}, retry = true, redirectOnAuthFail = true) {
+    const headers = buildHeaders(opts);
     const res = await fetch(BASE + path, {
       ...opts,
       headers,
@@ -82,9 +90,7 @@ const API = (() => {
   }
 
   async function authenticatedFetch(path, opts = {}, retry = true, redirectOnAuthFail = true) {
-    const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
-    const token = getToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
+    const headers = buildHeaders(opts);
     const res = await fetch(BASE + path, {
       ...opts,
       headers,
@@ -138,6 +144,13 @@ const API = (() => {
     },
     async updateMe(data) {
       const me = await request("/auth/me", { method: "PATCH", body: JSON.stringify(data) });
+      setUser(me);
+      return me;
+    },
+    async uploadAvatar(file) {
+      const body = new FormData();
+      body.append("file", file);
+      const me = await request("/auth/me/avatar", { method: "POST", body });
       setUser(me);
       return me;
     },
@@ -243,6 +256,23 @@ function escHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function avatarInitial(user) {
+  return escHtml((user?.display_name || user?.username || "?").charAt(0).toUpperCase());
+}
+
+function avatarMarkup(user, className = "avatar-shell") {
+  if (user?.avatar_url) {
+    return `<img src="${escHtml(user.avatar_url)}" alt="${escHtml(user.display_name || user.username)}" class="${className} avatar-image">`;
+  }
+  return `<span class="${className} avatar-fallback">${avatarInitial(user)}</span>`;
+}
+
+function readyPage() {
+  requestAnimationFrame(() => {
+    document.body.classList.add("page-ready");
+  });
+}
+
 function requireAuth() {
   if (!API.isLoggedIn()) {
     window.location.href = "/login";
@@ -304,7 +334,7 @@ function initNav(activePage) {
     <div class="nav-right">
       ${user ? `
         <button class="icon-btn" id="notifications-toggle" aria-label="Уведомления">
-          ⌁ <span class="notif-badge" id="notifications-badge" style="display:none"></span>
+          ⚡ <span class="notif-badge" id="notifications-badge" style="display:none"></span>
         </button>
         <a href="/profile?u=${encodeURIComponent(user.username)}" class="nav-user-link">${accountBadge(user.account_type)}<span>@${user.username}</span></a>
         <button class="btn-sm" id="logout-btn">Выйти</button>
@@ -358,6 +388,8 @@ function initNav(activePage) {
   window.addEventListener("scroll", () => {
     nav.classList.toggle("scrolled", window.scrollY > 20);
   });
+  nav.classList.toggle("scrolled", window.scrollY > 20);
 
   if (user) renderNotifications();
+  readyPage();
 }

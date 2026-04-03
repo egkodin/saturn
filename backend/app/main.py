@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
@@ -13,6 +14,7 @@ from app.routers import auth, chat, collab, notifications, posts, search
 
 configure_logging()
 logger = get_logger(__name__)
+settings.media_path.mkdir(parents=True, exist_ok=True)
 
 
 @asynccontextmanager
@@ -32,6 +34,7 @@ app = FastAPI(
     redoc_url="/api/redoc",
     openapi_url="/api/openapi.json",
 )
+app.mount("/api/media", StaticFiles(directory=str(settings.media_path)), name="media")
 
 # ── Middleware ────────────────────────────────────────────────────────────────
 

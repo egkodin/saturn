@@ -170,7 +170,7 @@ async def toggle_like(
                     type=NotificationType.like,
                     title="Новый лайк",
                     body=f"@{current_user.username} оценил твой пост",
-                    link=f"/feed?post={post.id}",
+                    link=f"/post?id={post.id}",
                 )
         except IntegrityError:
             await db.rollback()
@@ -213,7 +213,7 @@ async def add_comment(
             type=NotificationType.comment,
             title="Новый комментарий",
             body=f"@{current_user.username} оставил комментарий к твоему посту",
-            link=f"/feed?post={post.id}",
+            link=f"/post?id={post.id}",
         )
     return comment
 

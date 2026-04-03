@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
     LOG_DIR: str = "logs"
+    MEDIA_DIR: str = "media"
+    MAX_AVATAR_UPLOAD_BYTES: int = 5 * 1024 * 1024
 
     SECRET_KEY: str = "change-me-in-production-min-32-chars-long"
     ALGORITHM: str = "HS256"
@@ -82,6 +84,10 @@ class Settings(BaseSettings):
     @property
     def logs_path(self) -> Path:
         return PROJECT_ROOT / self.LOG_DIR
+
+    @property
+    def media_path(self) -> Path:
+        return BACKEND_ROOT / self.MEDIA_DIR
 
     @field_validator("LOG_LEVEL")
     @classmethod

@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Response
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import APIRouter, Body, Cookie, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -30,6 +33,11 @@ from app.schemas.auth import (
 from app.schemas.post import PostOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+ALLOWED_AVATAR_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
 
 
 async def _count_posts(db: AsyncSession, user_id: int) -> int:
@@ -68,6 +76,17 @@ async def _post_with_flags(db: AsyncSession, post: Post, viewer: User | None = N
     if viewer:
         payload.liked_by_me = any(like.user_id == viewer.id for like in post.post_likes)
     return payload
+
+
+def _resolve_old_avatar_path(avatar_url: str | None) -> Path | None:
+    if not avatar_url or not avatar_url.startswith("/api/media/"):
+        return None
+    relative_path = avatar_url.removeprefix("/api/media/").lstrip("/")
+    candidate = (settings.media_path / relative_path).resolve()
+    media_root = settings.media_path.resolve()
+    if media_root in candidate.parents or candidate == media_root:
+        return candidate
+    return None
 
 
 @router.post("/register", response_model=TokenResponse, status_code=201)
@@ -151,6 +170,41 @@ async def update_me(
     db.add(current_user)
     await db.flush()
     await db.refresh(current_user)
+    return await _user_public(db, current_user)
+
+
+@router.post("/me/avatar", response_model=UserPublic)
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if file.content_type not in ALLOWED_AVATAR_TYPES:
+        raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG и WEBP")
+
+    payload = await file.read()
+    if not payload:
+        raise HTTPException(status_code=400, detail="Файл пустой")
+    if len(payload) > settings.MAX_AVATAR_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Файл слишком большой")
+
+    avatars_dir = settings.media_path / "avatars"
+    avatars_dir.mkdir(parents=True, exist_ok=True)
+
+    old_avatar_path = _resolve_old_avatar_path(current_user.avatar_url)
+    extension = ALLOWED_AVATAR_TYPES[file.content_type]
+    filename = f"{current_user.id}-{uuid4().hex}{extension}"
+    destination = avatars_dir / filename
+    destination.write_bytes(payload)
+
+    current_user.avatar_url = f"/api/media/avatars/{filename}"
+    db.add(current_user)
+    await db.flush()
+    await db.refresh(current_user)
+
+    if old_avatar_path and old_avatar_path.exists() and old_avatar_path != destination:
+        old_avatar_path.unlink(missing_ok=True)
+
     return await _user_public(db, current_user)
 
 
