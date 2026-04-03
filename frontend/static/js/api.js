@@ -1,27 +1,37 @@
 const API = (() => {
   const BASE = "/api";
+  const LEGACY_ACCESS_TOKEN_KEY = "saturn_token";
+  const LEGACY_REFRESH_TOKEN_KEY = "saturn_refresh";
+  const USER_CACHE_KEY = "saturn_user";
 
-  function getToken() { return localStorage.getItem("saturn_token"); }
-  function getRefreshToken() { return localStorage.getItem("saturn_refresh"); }
-  function setTokens(accessToken, refreshToken) {
-    if (accessToken) localStorage.setItem("saturn_token", accessToken);
-    if (refreshToken) localStorage.setItem("saturn_refresh", refreshToken);
+  function clearLegacyTokens() {
+    localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
+    localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
   }
+
+  function getToken() { return null; }
+  function getRefreshToken() { return null; }
+  function setTokens() { clearLegacyTokens(); }
   function getUser() {
-    const user = localStorage.getItem("saturn_user");
-    return user ? JSON.parse(user) : null;
+    const user = localStorage.getItem(USER_CACHE_KEY);
+    if (!user) return null;
+    try {
+      return JSON.parse(user);
+    } catch {
+      localStorage.removeItem(USER_CACHE_KEY);
+      return null;
+    }
   }
   function setUser(user) {
     if (!user) {
-      localStorage.removeItem("saturn_user");
+      localStorage.removeItem(USER_CACHE_KEY);
       return;
     }
-    localStorage.setItem("saturn_user", JSON.stringify(user));
+    localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
   }
   function clearSession() {
-    localStorage.removeItem("saturn_token");
-    localStorage.removeItem("saturn_refresh");
-    localStorage.removeItem("saturn_user");
+    clearLegacyTokens();
+    localStorage.removeItem(USER_CACHE_KEY);
   }
 
   async function parseResponse(res) {
@@ -36,20 +46,17 @@ const API = (() => {
   }
 
   async function refreshTokens() {
-    const refreshToken = getRefreshToken();
     const res = await fetch(BASE + "/auth/refresh", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
     });
     if (!res.ok) return null;
     const payload = await parseResponse(res);
-    if (payload?.access_token) setTokens(payload.access_token, payload.refresh_token);
+    clearLegacyTokens();
     return payload;
   }
 
-  async function request(path, opts = {}, retry = true) {
+  async function request(path, opts = {}, retry = true, redirectOnAuthFail = true) {
     const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -61,10 +68,12 @@ const API = (() => {
 
     if (res.status === 401 && retry) {
       const refreshed = await refreshTokens();
-      if (refreshed) return request(path, opts, false);
+      if (refreshed) return request(path, opts, false, redirectOnAuthFail);
       clearSession();
-      window.location.href = "/login";
-      return null;
+      if (redirectOnAuthFail) {
+        window.location.href = "/login";
+        return null;
+      }
     }
 
     const payload = await parseResponse(res);
@@ -72,7 +81,7 @@ const API = (() => {
     return payload;
   }
 
-  async function authenticatedFetch(path, opts = {}, retry = true) {
+  async function authenticatedFetch(path, opts = {}, retry = true, redirectOnAuthFail = true) {
     const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -83,24 +92,25 @@ const API = (() => {
     });
     if (res.status === 401 && retry) {
       const refreshed = await refreshTokens();
-      if (refreshed) return authenticatedFetch(path, opts, false);
+      if (refreshed) return authenticatedFetch(path, opts, false, redirectOnAuthFail);
       clearSession();
-      window.location.href = "/login";
+      if (redirectOnAuthFail) {
+        window.location.href = "/login";
+        return null;
+      }
     }
     return res;
   }
 
   return {
     async register(data) {
-      const auth = await request("/auth/register", { method: "POST", body: JSON.stringify(data) });
-      if (auth?.access_token) setTokens(auth.access_token, auth.refresh_token);
+      await request("/auth/register", { method: "POST", body: JSON.stringify(data) });
       const me = await request("/auth/me");
       setUser(me);
       return me;
     },
     async login(username, password) {
-      const auth = await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
-      if (auth?.access_token) setTokens(auth.access_token, auth.refresh_token);
+      await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
       const me = await request("/auth/me");
       setUser(me);
       return me;
@@ -113,17 +123,14 @@ const API = (() => {
         window.location.href = "/login";
       }
     },
-    async me() {
-      const me = await request("/auth/me");
+    async me(options = {}) {
+      const me = await request("/auth/me", {}, true, options.redirectOnAuthFail ?? true);
       setUser(me);
       return me;
     },
     async bootstrapSession() {
-      const cachedUser = getUser();
-      if (cachedUser) return cachedUser;
-      if (!getToken()) return null;
       try {
-        return await this.me();
+        return await this.me({ redirectOnAuthFail: false });
       } catch {
         clearSession();
         return null;
@@ -192,7 +199,7 @@ const API = (() => {
     getUser,
     setUser,
     clearSession,
-    isLoggedIn: () => !!(getToken() || getUser()),
+    isLoggedIn: () => !!getUser(),
   };
 })();
 

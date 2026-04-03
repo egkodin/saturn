@@ -67,6 +67,8 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
+Если база уже была создана до появления Alembic, `alembic upgrade head` теперь аккуратно создаст только отсутствующие таблицы и не попытается пересоздать существующие.
+
 ### Frontend
 
 Для корректных маршрутов лучше использовать nginx из `docker compose`.
@@ -123,7 +125,7 @@ pytest
 - `FRONTEND_URL`
 - `LOG_LEVEL`
 
-Смотри полный шаблон в [.env.example](/Users/zerdonov/saturn/.env.example).
+Смотри полный шаблон в `.env.example`.
 
 ## Архитектурные заметки
 
@@ -131,11 +133,11 @@ pytest
 - Документы редактора сохраняют версионную историю в `collab_document_versions`.
 - Уведомления хранятся в отдельной таблице и доступны через `/api/notifications`.
 - Поиск отдает объединённый ответ через `/api/search`.
-- В Docker backend запускает `alembic upgrade head` перед стартом приложения.
+- Docker-старт больше не выполняет `alembic upgrade head` автоматически: приложение поднимается на текущей схеме, а миграции запускаются отдельно, когда это действительно нужно.
 
 ## CI
 
-Workflow находится в [.github/workflows/ci.yml](/Users/zerdonov/saturn/.github/workflows/ci.yml) и запускает `pytest` на `push` и `pull_request`.
+Workflow находится в `.github/workflows/ci.yml` и запускает `pytest` на `push` и `pull_request`.
 
 ## Ограничения и что можно развивать дальше
 
