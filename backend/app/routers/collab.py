@@ -1,4 +1,3 @@
-import asyncio
 import json
 
 import httpx
@@ -26,6 +25,7 @@ from app.schemas.chat import (
     CollabUpdate,
     CollabVersionOut,
 )
+from app.services.ai import stream_ai_text
 from app.services.collab import estimate_inserted_chars, save_session_version
 
 router = APIRouter(prefix="/collab", tags=["collab"])
@@ -45,89 +45,17 @@ The human and AI contributions are tracked.
 Always be clear, helpful, and creatively engaged."""
 
 
-def get_ai_request_headers() -> dict[str, str]:
-    if settings.AI_PROVIDER != "openrouter":
-        raise HTTPException(
-            status_code=503,
-            detail=f"Unsupported AI provider: {settings.AI_PROVIDER}",
-        )
-    if not settings.AI_API_KEY:
-        raise HTTPException(
-            status_code=503,
-            detail="AI provider key not configured. Add AI_API_KEY to .env",
-        )
-    return {
-        "Authorization": f"Bearer {settings.AI_API_KEY}",
-        "Content-Type": "application/json",
-        "HTTP-Referer": settings.AI_SITE_URL,
-        "X-Title": settings.AI_APP_NAME,
-    }
-
-
-async def stream_openrouter_text(messages: list[dict[str, str]]):
-    payload = {
-        "model": settings.AI_MODEL,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
-        "stream": True,
-        "max_tokens": 2048,
-    }
-    timeout = httpx.Timeout(connect=20.0, read=120.0, write=20.0, pool=20.0)
-    last_error = "AI provider request failed"
-
-    for attempt in range(1, 4):
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                async with client.stream(
-                    "POST",
-                    settings.AI_BASE_URL,
-                    headers=get_ai_request_headers(),
-                    json=payload,
-                ) as response:
-                    try:
-                        response.raise_for_status()
-                    except httpx.HTTPStatusError as exc:
-                        detail = exc.response.text
-                        try:
-                            data = exc.response.json()
-                            detail = data.get("error", {}).get("message") or data.get("message") or detail
-                        except ValueError:
-                            pass
-                        last_error = detail or last_error
-                        retryable = exc.response.status_code in {408, 409, 429, 500, 502, 503, 504}
-                        if retryable and attempt < 3:
-                            await asyncio.sleep(2 ** (attempt - 1))
-                            continue
-                        raise RuntimeError(last_error) from exc
-
-                    async for line in response.aiter_lines():
-                        if not line or not line.startswith("data: "):
-                            continue
-                        raw_event = line[6:].strip()
-                        if raw_event == "[DONE]":
-                            return
-                        try:
-                            event = json.loads(raw_event)
-                        except json.JSONDecodeError:
-                            continue
-                        delta = event.get("choices", [{}])[0].get("delta", {}).get("content")
-                        if delta:
-                            yield delta
-                    return
-        except httpx.HTTPError as exc:
-            last_error = str(exc)
-            logger.warning("AI request attempt %s failed: %s", attempt, exc)
-            if attempt == 3:
-                raise RuntimeError(last_error) from exc
-            await asyncio.sleep(2 ** (attempt - 1))
-
-
 @router.post("/sessions", response_model=CollabSessionOut, status_code=201)
 async def create_session(
     data: CollabCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    session = CollabSession(title=(data.title or "Untitled").strip(), owner_id=current_user.id)
+    session = CollabSession(
+        title=(data.title or "Untitled").strip(),
+        owner_id=current_user.id,
+        ai_model=settings.AI_MODEL.strip(),
+    )
     db.add(session)
     await db.flush()
     db.add(CollabSessionParticipant(session_id=session.id, user_id=current_user.id))
@@ -328,7 +256,7 @@ async def ai_prompt(
     async def stream_response():
         full_response = ""
         try:
-            async for text_delta in stream_openrouter_text(messages):
+            async for text_delta in stream_ai_text(SYSTEM_PROMPT, messages):
                 full_response += text_delta
                 yield f"data: {json.dumps({'delta': text_delta})}\n\n"
 
@@ -339,6 +267,7 @@ async def ai_prompt(
                 res = await save_db.execute(select(CollabSession).where(CollabSession.id == session_id))
                 sess = res.scalar_one_or_none()
                 if sess:
+                    sess.ai_model = settings.AI_MODEL.strip() or sess.ai_model
                     sess.ai_chars += estimate_inserted_chars(sess.content, full_response)
                     sess.content = full_response
                     save_db.add(sess)

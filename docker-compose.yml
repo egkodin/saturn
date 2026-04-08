@@ -51,9 +51,10 @@ services:
       REFRESH_COOKIE_NAME: ${REFRESH_COOKIE_NAME:-saturn_refresh}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
-      AI_PROVIDER: ${AI_PROVIDER:-openrouter}
+      AI_PROVIDER: ${AI_PROVIDER:-zveno}
       AI_API_KEY: ${AI_API_KEY:-}
-      AI_MODEL: ${AI_MODEL:-openai/gpt-4o-mini}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.zveno.ai/v1/chat/completions}
       AI_SITE_URL: ${AI_SITE_URL:-http://localhost}
       AI_APP_NAME: ${AI_APP_NAME:-Saturn}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
