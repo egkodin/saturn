@@ -6,15 +6,18 @@
 <title>Чат — Saturn</title>
 <link rel="stylesheet" href="/static/css/app.css">
 <style>
-  body.app-shell { overflow:hidden; }
+  body.app-shell {
+    overflow:hidden;
+    padding-top:calc(var(--nav-h) + 1.35rem);
+  }
   .chat-layout {
     display:grid;
     grid-template-columns:330px minmax(0, 1fr);
     gap:1rem;
-    height:calc(100vh - var(--nav-h) - 2.35rem);
-    margin-top:calc(var(--nav-h) + .95rem);
+    height:calc(100dvh - var(--nav-h) - 2.7rem);
+    margin-top:0;
     margin-bottom:1.4rem;
-    padding:0 1.25rem;
+    padding:0 1.25rem 0;
   }
   .rooms-panel,
   .chat-main {
@@ -48,23 +51,43 @@
     padding:.9rem;
     display:grid;
     gap:.75rem;
+    align-content:start;
   }
   .room-item {
+    all: unset;
+    box-sizing: border-box;
     width:100%;
+    min-width:0;
     padding:1rem;
     border:1px solid rgba(255,255,255,.06);
-    background:rgba(255,255,255,.025);
+    background:rgba(255,255,255,.03);
     border-radius:22px;
     cursor:pointer;
-    display:flex;
+    display:block;
+    color:var(--txt);
     align-items:center;
-    gap:.85rem;
-    color:inherit;
+    text-align:left;
+    font:inherit;
+    box-shadow:none;
+    transition:border-color .25s ease, background .25s ease, transform .25s ease;
   }
-  .room-item.active,
   .room-item:hover {
-    border-color:rgba(214,186,120,.26);
-    background:rgba(214,186,120,.07);
+    border-color:rgba(214,186,120,.3);
+    background:rgba(214,186,120,.09);
+    transform:translateY(-1px);
+  }
+  .room-item.active {
+    color:var(--txt);
+    background:rgba(214,186,120,.1);
+    border-color:rgba(214,186,120,.34);
+  }
+  .room-item.active .room-preview {
+    color:var(--gold-lt);
+  }
+  .room-item.active .room-icon {
+    color:#0b0e14;
+    border-color:rgba(214,186,120,.22);
+    background:linear-gradient(135deg, var(--gold), var(--gold-lt));
   }
   .room-icon {
     width:44px;
@@ -80,8 +103,22 @@
     font-family:var(--ff-sans);
     font-weight:700;
   }
+  .room-row {
+    display:grid;
+    grid-template-columns:44px minmax(0,1fr);
+    align-items:center;
+    gap:.85rem;
+  }
   .room-name { font-family:var(--ff-sans); font-size:.96rem; font-weight:700; }
-  .room-preview { color:var(--dim); font-size:.8rem; margin-top:.18rem; }
+  .room-preview {
+    color:var(--dim);
+    font-family:var(--ff-sans);
+    font-size:.72rem;
+    font-weight:600;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+    margin-top:.25rem;
+  }
   .new-room-btn { margin:.25rem .9rem .95rem; }
   .chat-main { display:flex; flex-direction:column; }
   .chat-header {
@@ -193,14 +230,17 @@
   }
 
   @media (max-width: 980px) {
-    body.app-shell { overflow:auto; }
+    body.app-shell {
+      overflow:auto;
+      padding-top:calc(var(--nav-h) + 1rem);
+    }
     .chat-layout {
       grid-template-columns:1fr;
       height:auto;
-      min-height:calc(100vh - var(--nav-h) - 2rem);
-      margin-top:calc(var(--nav-h) + .85rem);
+      min-height:calc(100dvh - var(--nav-h) - 1rem);
+      margin-top:0;
       margin-bottom:1rem;
-      padding:0 1rem;
+      padding:0 1rem 0;
     }
     .rooms-list { max-height:260px; }
     .messages-wrap { min-height:42vh; }
@@ -305,11 +345,13 @@
       return;
     }
     list.innerHTML = rooms.map((room) => `
-      <button class="room-item ${currentRoom?.id === room.id ? "active" : ""}" onclick="openRoom(${room.id})">
-        <div class="room-icon">${escHtml((room.name || "R")[0].toUpperCase())}</div>
-        <div style="min-width:0;text-align:left">
-          <div class="room-name">${escHtml(room.name || `Комната ${room.id}`)}</div>
-          <div class="room-preview">${room.is_direct ? "Личный чат" : `Участников: ${room.member_count}`}</div>
+      <button type="button" class="room-item ${currentRoom?.id === room.id ? "active" : ""}" onclick="openRoom(${room.id})">
+        <div class="room-row">
+          <div class="room-icon">${escHtml((room.name || "R")[0].toUpperCase())}</div>
+          <div style="min-width:0;text-align:left">
+            <div class="room-name">${escHtml(room.name || `Комната ${room.id}`)}</div>
+            <div class="room-preview">${room.is_direct ? "Личный чат" : `Участников: ${room.member_count}`}</div>
+          </div>
         </div>
       </button>
     `).join("");

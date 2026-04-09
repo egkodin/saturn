@@ -6,15 +6,18 @@
 <title>ИИ-редактор — Saturn</title>
 <link rel="stylesheet" href="/static/css/app.css">
 <style>
-  body.app-shell { overflow:hidden; }
+  body.app-shell {
+    overflow:hidden;
+    padding-top:calc(var(--nav-h) + 1.35rem);
+  }
   .editor-layout {
     display:grid;
     grid-template-columns:280px minmax(0,1fr) 360px;
     gap:1rem;
-    height:calc(100vh - var(--nav-h) - 2.35rem);
-    margin-top:calc(var(--nav-h) + .95rem);
+    height:calc(100dvh - var(--nav-h) - 2.7rem);
+    margin-top:0;
     margin-bottom:1.4rem;
-    padding:0 1.25rem;
+    padding:0 1.25rem 0;
   }
   .panel {
     min-height:0;
@@ -189,14 +192,17 @@
   .version-actions { display:flex; gap:.5rem; margin-top:.75rem; }
 
   @media (max-width: 1180px) {
-    body.app-shell { overflow:auto; }
+    body.app-shell {
+      overflow:auto;
+      padding-top:calc(var(--nav-h) + 1rem);
+    }
     .editor-layout {
       grid-template-columns:1fr;
       height:auto;
-      min-height:calc(100vh - var(--nav-h) - 2rem);
-      margin-top:calc(var(--nav-h) + .85rem);
+      min-height:calc(100dvh - var(--nav-h) - 1rem);
+      margin-top:0;
       margin-bottom:1rem;
-      padding:0 1rem;
+      padding:0 1rem 0;
     }
     .sessions-list { max-height:220px; }
     .ai-panel-body { grid-template-rows:minmax(320px, auto) auto minmax(280px, auto); }
