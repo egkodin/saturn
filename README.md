@@ -36,7 +36,10 @@ cp .env.example .env
 ```env
 POSTGRES_PASSWORD=your_password
 SECRET_KEY=replace-with-random-string-at-least-32-chars
-AI_API_KEY=sk-or-...
+AI_PROVIDER=zveno
+AI_API_KEY=sk-...
+AI_MODEL=vendor/model
+AI_BASE_URL=https://api.zveno.ai/v1/chat/completions
 ```
 
 ### 2. Запусти проект
@@ -119,8 +122,10 @@ pytest
 - `REFRESH_COOKIE_NAME`
 - `COOKIE_SECURE`
 - `COOKIE_SAMESITE`
+- `AI_PROVIDER`
 - `AI_API_KEY`
 - `AI_MODEL`
+- `AI_BASE_URL`
 - `POSTGRES_*`
 - `FRONTEND_URL`
 - `LOG_LEVEL`

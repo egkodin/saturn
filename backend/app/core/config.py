@@ -30,10 +30,10 @@ class Settings(BaseSettings):
     COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
     COOKIE_DOMAIN: Optional[str] = None
 
-    AI_PROVIDER: str = "openrouter"
+    AI_PROVIDER: str = "zveno"
     AI_API_KEY: Optional[str] = None
-    AI_MODEL: str = "openai/gpt-4o-mini"
-    AI_BASE_URL: str = "https://openrouter.ai/api/v1/chat/completions"
+    AI_MODEL: str = ""
+    AI_BASE_URL: str = "https://api.zveno.ai/v1/chat/completions"
     AI_SITE_URL: str = "http://localhost"
     AI_APP_NAME: str = "Saturn"
     FRONTEND_URL: str = "http://localhost"
