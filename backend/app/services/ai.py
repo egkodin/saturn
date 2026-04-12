@@ -11,6 +11,26 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 
+async def _extract_error_detail(response: httpx.Response) -> str:
+    raw = await response.aread()
+    if not raw:
+        return ""
+
+    text = raw.decode("utf-8", errors="replace").strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+    if isinstance(data, dict):
+        error = data.get("error")
+        if isinstance(error, dict):
+            return str(error.get("message") or error.get("detail") or text)
+        return str(data.get("message") or text)
+
+    return text
+
+
 def get_ai_request_headers() -> dict[str, str]:
     if settings.AI_PROVIDER != "zveno":
         raise HTTPException(
@@ -55,12 +75,7 @@ async def stream_ai_text(system_prompt: str, messages: list[dict[str, str]]):
                     try:
                         response.raise_for_status()
                     except httpx.HTTPStatusError as exc:
-                        detail = exc.response.text
-                        try:
-                            data = exc.response.json()
-                            detail = data.get("error", {}).get("message") or data.get("message") or detail
-                        except ValueError:
-                            pass
+                        detail = await _extract_error_detail(exc.response)
                         last_error = detail or last_error
                         retryable = exc.response.status_code in {408, 409, 429, 500, 502, 503, 504}
                         if retryable and attempt < 3:
