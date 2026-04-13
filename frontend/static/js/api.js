@@ -170,6 +170,12 @@ const API = (() => {
 
     async getRooms() { return request("/chat/rooms"); },
     async createRoom(data) { return request("/chat/rooms", { method: "POST", body: JSON.stringify(data) }); },
+    async addRoomMembers(roomId, usernames) {
+      return request(`/chat/rooms/${roomId}/members`, {
+        method: "POST",
+        body: JSON.stringify({ usernames }),
+      });
+    },
     async leaveRoom(roomId) { return request(`/chat/rooms/${roomId}/leave`, { method: "DELETE" }); },
     async getMessages(roomId, skip = 0) { return request(`/chat/rooms/${roomId}/messages?skip=${skip}&limit=50`); },
 

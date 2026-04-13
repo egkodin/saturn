@@ -15,7 +15,7 @@ from app.db.database import get_db, get_session_local
 from app.models.message import ChatRoom, ChatRoomMember, Message
 from app.models.notification import NotificationType
 from app.models.user import User
-from app.schemas.chat import MessageOut, RoomCreate, RoomOut
+from app.schemas.chat import MessageOut, RoomCreate, RoomMembersAdd, RoomOut
 from app.services.notifications import create_notification
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -52,7 +52,36 @@ manager = ConnectionManager()
 def _serialize_room(room: ChatRoom) -> RoomOut:
     payload = RoomOut.model_validate(room, from_attributes=True)
     payload.member_count = len(room.members)
+    payload.member_usernames = [
+        member.user.username
+        for member in room.members
+        if getattr(member, "user", None) and member.user.username
+    ]
     return payload
+
+
+async def _resolve_usernames_to_users(
+    db: AsyncSession,
+    usernames: list[str],
+    *,
+    current_user_id: int,
+) -> list[User]:
+    normalized = [username.strip().lstrip("@").lower() for username in usernames if username.strip()]
+    normalized = list(dict.fromkeys(normalized))
+    if not normalized:
+        return []
+
+    result = await db.execute(
+        select(User)
+        .where(User.username.in_(normalized), User.is_active.is_(True))
+    )
+    users = result.scalars().all()
+    by_username = {user.username: user for user in users}
+    missing = [username for username in normalized if username not in by_username]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Unknown usernames: {', '.join(missing)}")
+
+    return [user for user in users if user.id != current_user_id]
 
 
 @router.post("/rooms", response_model=RoomOut, status_code=201)
@@ -61,16 +90,14 @@ async def create_room(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    member_ids = [uid for uid in data.member_ids if uid != current_user.id]
+    invited_users = await _resolve_usernames_to_users(
+        db,
+        data.member_usernames,
+        current_user_id=current_user.id,
+    )
+    member_ids = [user.id for user in invited_users]
     if not (member_ids or (data.name and data.name.strip())):
         raise HTTPException(status_code=400, detail="Provide a room name or at least one member")
-
-    if member_ids:
-        users_result = await db.execute(select(User.id).where(User.id.in_(member_ids), User.is_active.is_(True)))
-        existing_ids = set(users_result.scalars().all())
-        missing_ids = [uid for uid in member_ids if uid not in existing_ids]
-        if missing_ids:
-            raise HTTPException(status_code=400, detail=f"Unknown member ids: {missing_ids}")
 
     is_direct = len(member_ids) == 1 and not (data.name or "").strip()
     room_name = (data.name or "").strip() or None
@@ -86,18 +113,22 @@ async def create_room(
         db.add(ChatRoomMember(room_id=room.id, user_id=uid))
 
     await db.flush()
-    await db.refresh(room, ["members"])
 
-    for uid in member_ids:
+    for invited_user in invited_users:
         await create_notification(
             db,
-            user_id=uid,
+            user_id=invited_user.id,
             type=NotificationType.chat,
             title="Новая комната",
             body=f"@{current_user.username} добавил тебя в чат",
             link="/chat",
         )
-    return _serialize_room(room)
+    refreshed_room_result = await db.execute(
+        select(ChatRoom)
+        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
+        .where(ChatRoom.id == room.id)
+    )
+    return _serialize_room(refreshed_room_result.scalar_one())
 
 
 @router.get("/rooms", response_model=list[RoomOut])
@@ -107,13 +138,74 @@ async def get_my_rooms(
 ):
     result = await db.execute(
         select(ChatRoom)
-        .options(selectinload(ChatRoom.members))
+        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
         .join(ChatRoomMember, ChatRoom.id == ChatRoomMember.room_id)
         .where(ChatRoomMember.user_id == current_user.id)
         .order_by(desc(ChatRoom.created_at))
     )
     rooms = result.scalars().unique().all()
     return [_serialize_room(room) for room in rooms]
+
+
+@router.post("/rooms/{room_id}/members", response_model=RoomOut)
+async def add_room_members(
+    room_id: int,
+    data: RoomMembersAdd,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    room_result = await db.execute(
+        select(ChatRoom)
+        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
+        .where(ChatRoom.id == room_id)
+    )
+    room = room_result.scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    membership_result = await db.execute(
+        select(ChatRoomMember).where(
+            ChatRoomMember.room_id == room_id,
+            ChatRoomMember.user_id == current_user.id,
+        )
+    )
+    if not membership_result.scalar_one_or_none():
+        raise HTTPException(status_code=403, detail="Not a member of this room")
+
+    invited_users = await _resolve_usernames_to_users(
+        db,
+        data.usernames,
+        current_user_id=current_user.id,
+    )
+    existing_member_ids = {member.user_id for member in room.members}
+    users_to_add = [user for user in invited_users if user.id not in existing_member_ids]
+
+    for user in users_to_add:
+        db.add(ChatRoomMember(room_id=room.id, user_id=user.id))
+
+    if users_to_add:
+        room.is_direct = False
+        if room.name == "Личный чат":
+            room.name = "Групповой чат"
+        db.add(room)
+        await db.flush()
+
+        for invited_user in users_to_add:
+            await create_notification(
+                db,
+                user_id=invited_user.id,
+                type=NotificationType.chat,
+                title="Тебя добавили в комнату",
+                body=f"@{current_user.username} добавил тебя в чат {room.name or f'#{room.id}'}",
+                link="/chat",
+            )
+
+    refreshed_room_result = await db.execute(
+        select(ChatRoom)
+        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
+        .where(ChatRoom.id == room.id)
+    )
+    return _serialize_room(refreshed_room_result.scalar_one())
 
 
 @router.delete("/rooms/{room_id}/leave", status_code=204)

@@ -10,12 +10,31 @@ from app.schemas.auth import UserPublic
 
 class RoomCreate(BaseModel):
     name: Optional[str] = None
-    member_ids: list[int] = Field(default_factory=list)
+    member_usernames: list[str] = Field(default_factory=list)
 
-    @field_validator("member_ids")
+    @field_validator("member_usernames")
     @classmethod
-    def dedupe_member_ids(cls, value: list[int]) -> list[int]:
-        return list(dict.fromkeys(value))
+    def normalize_member_usernames(cls, value: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for item in value:
+            username = item.strip().lstrip("@").lower()
+            if username:
+                normalized.append(username)
+        return list(dict.fromkeys(normalized))
+
+
+class RoomMembersAdd(BaseModel):
+    usernames: list[str] = Field(default_factory=list, min_length=1)
+
+    @field_validator("usernames")
+    @classmethod
+    def normalize_usernames(cls, value: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for item in value:
+            username = item.strip().lstrip("@").lower()
+            if username:
+                normalized.append(username)
+        return list(dict.fromkeys(normalized))
 
 
 class MessageOut(BaseModel):
@@ -35,6 +54,7 @@ class RoomOut(BaseModel):
     is_direct: bool
     created_at: datetime
     member_count: int = 0
+    member_usernames: list[str] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
 

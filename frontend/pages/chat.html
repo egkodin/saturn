@@ -133,6 +133,13 @@
     gap:.75rem;
     flex-wrap:wrap;
   }
+  .chat-room-members-list {
+    margin-top:.28rem;
+    color:var(--muted);
+    font-family:var(--ff-sans);
+    font-size:.84rem;
+    line-height:1.5;
+  }
   .messages-wrap {
     flex:1;
     overflow:auto;
@@ -285,6 +292,7 @@
         <div class="chat-room-type" id="chat-room-members"></div>
       </div>
       <div class="chat-header-actions">
+        <button class="btn-sm" type="button" onclick="showAddMembers()">Добавить</button>
         <button class="btn-sm" type="button" onclick="leaveCurrentRoom()">Выйти</button>
         <a class="btn-sm" href="/feed">К ленте</a>
       </div>
@@ -308,20 +316,22 @@
 
 <div class="modal-overlay" id="new-room-modal">
   <div class="modal">
-    <div class="modal-title">Создать комнату</div>
+    <div class="modal-title" id="room-modal-title">Создать комнату</div>
     <div class="form-group">
+      <div id="room-name-group">
       <label>Название</label>
       <input type="text" id="room-name-input" placeholder="Например: Проект Nova">
       <div class="field-note" style="margin-top:.35rem">Оставь пустым для личного чата</div>
+      </div>
     </div>
     <div class="form-group">
-      <label>ID участников</label>
-      <input type="text" id="room-members-input" placeholder="Например: 2, 5">
-      <div class="field-note" style="margin-top:.35rem">Можно указать ID через запятую, чтобы сразу создать общий чат</div>
+      <label>Участники</label>
+      <input type="text" id="room-members-input" placeholder="@alice, @bob">
+      <div class="field-note" style="margin-top:.35rem" id="room-members-note">Укажи username через запятую, чтобы сразу создать общий чат</div>
     </div>
     <div style="display:flex;gap:.75rem">
       <button class="btn-sm" style="flex:1" onclick="hideNewRoom()">Отмена</button>
-      <button class="btn-primary-sm" style="flex:1" onclick="createRoom()">Создать</button>
+      <button class="btn-primary-sm" style="flex:1" id="room-submit-btn" onclick="submitRoomModal()">Создать</button>
     </div>
   </div>
 </div>
@@ -332,6 +342,7 @@
   let currentRoom = null;
   let ws = null;
   let rooms = [];
+  let roomModalMode = "create";
 
   function updateWsStatus(label, color) {
     document.getElementById("ws-status").textContent = label;
@@ -376,7 +387,12 @@
     document.getElementById("messages-wrap").style.display = "flex";
     document.getElementById("chat-input-wrap").style.display = "grid";
     document.getElementById("chat-room-name").textContent = currentRoom.name || `Комната ${currentRoom.id}`;
-    document.getElementById("chat-room-members").textContent = currentRoom.is_direct ? "direct-chat" : `${currentRoom.member_count} участника(ов)`;
+    const memberNames = (currentRoom.member_usernames || []).filter((username) => username !== me.username);
+    const membersLabel = currentRoom.is_direct ? "direct-chat" : `${currentRoom.member_count} участника(ов)`;
+    document.getElementById("chat-room-members").innerHTML = `
+      ${membersLabel}
+      ${memberNames.length ? `<div class="chat-room-members-list">${memberNames.map((username) => `@${escHtml(username)}`).join(", ")}</div>` : ""}
+    `;
 
     const wrap = document.getElementById("messages-wrap");
     wrap.innerHTML = '<div class="empty" style="padding:1rem"><span class="spinner"></span></div>';
@@ -479,37 +495,85 @@
   }
 
   function showNewRoom() {
+    roomModalMode = "create";
+    document.getElementById("room-modal-title").textContent = "Создать комнату";
+    document.getElementById("room-submit-btn").textContent = "Создать";
+    document.getElementById("room-name-group").style.display = "block";
+    document.getElementById("room-members-note").textContent = "Укажи username через запятую, чтобы сразу создать общий чат";
+    document.getElementById("new-room-modal").classList.add("show");
+  }
+
+  function showAddMembers() {
+    if (!currentRoom) return;
+    roomModalMode = "add";
+    document.getElementById("room-modal-title").textContent = "Добавить участников";
+    document.getElementById("room-submit-btn").textContent = "Добавить";
+    document.getElementById("room-name-group").style.display = "none";
+    document.getElementById("room-members-note").textContent = "Укажи username через запятую, чтобы добавить людей в эту комнату";
     document.getElementById("new-room-modal").classList.add("show");
   }
 
   function hideNewRoom() {
     document.getElementById("new-room-modal").classList.remove("show");
+    document.getElementById("room-name-input").value = "";
+    document.getElementById("room-members-input").value = "";
+  }
+
+  function parseUsernames(raw) {
+    return raw
+      .split(",")
+      .map((value) => value.trim().replace(/^@+/, "").toLowerCase())
+      .filter(Boolean);
   }
 
   async function createRoom() {
     const name = document.getElementById("room-name-input").value.trim();
-    const memberIds = document.getElementById("room-members-input").value
-      .split(",")
-      .map((value) => Number(value.trim()))
-      .filter((value) => Number.isInteger(value) && value > 0);
+    const memberUsernames = parseUsernames(document.getElementById("room-members-input").value);
 
-    if (!name && memberIds.length === 0) {
+    if (!name && memberUsernames.length === 0) {
       toast("Укажи название или хотя бы одного участника", "error");
       return;
     }
 
     try {
-      const room = await API.createRoom({ name, member_ids: memberIds });
+      const room = await API.createRoom({ name, member_usernames: memberUsernames });
       rooms.unshift(room);
       renderRooms();
       hideNewRoom();
-      document.getElementById("room-name-input").value = "";
-      document.getElementById("room-members-input").value = "";
       toast("Комната создана", "success");
       openRoom(room.id);
     } catch (e) {
       toast(e.detail || "Ошибка создания комнаты", "error");
     }
+  }
+
+  async function addMembersToCurrentRoom() {
+    if (!currentRoom) return;
+    const usernames = parseUsernames(document.getElementById("room-members-input").value);
+    if (!usernames.length) {
+      toast("Укажи хотя бы один username", "error");
+      return;
+    }
+
+    try {
+      const room = await API.addRoomMembers(currentRoom.id, usernames);
+      rooms = rooms.map((item) => item.id === room.id ? room : item);
+      currentRoom = room;
+      renderRooms();
+      hideNewRoom();
+      toast("Участники добавлены", "success");
+      await openRoom(room.id);
+    } catch (e) {
+      toast(e.detail || "Не удалось добавить участников", "error");
+    }
+  }
+
+  async function submitRoomModal() {
+    if (roomModalMode === "add") {
+      await addMembersToCurrentRoom();
+      return;
+    }
+    await createRoom();
   }
 
   async function initPage() {
