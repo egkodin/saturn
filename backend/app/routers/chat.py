@@ -1,24 +1,73 @@
 import json
+from datetime import datetime, timezone
+from uuid import uuid4
 from typing import Dict, Set
 
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.security import (
     get_current_user,
     get_current_user_ws,
     get_websocket_token,
 )
 from app.db.database import get_db, get_session_local
-from app.models.message import ChatRoom, ChatRoomMember, Message
+from app.models.message import ChatRoom, ChatRoomMember, Message, MessageDeletion
 from app.models.notification import NotificationType
 from app.models.user import User
-from app.schemas.chat import MessageOut, RoomCreate, RoomMembersAdd, RoomOut
+from app.schemas.auth import UserPublic
+from app.schemas.chat import MessageOut, RoomCreate, RoomMembersAdd, RoomOut, RoomUpdate
 from app.services.notifications import create_notification
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+ALLOWED_CHAT_IMAGE_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+
+
+def _looks_like_declared_image(payload: bytes, content_type: str) -> bool:
+    if content_type == "image/jpeg":
+        return payload.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return payload.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/gif":
+        return payload.startswith((b"GIF87a", b"GIF89a"))
+    if content_type == "image/webp":
+        return len(payload) >= 12 and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP"
+    return False
+
+
+def _serialize_message(message: Message) -> dict:
+    deleted_for_all = message.deleted_for_all_at is not None
+    sender = UserPublic.model_validate(message.sender, from_attributes=True).model_dump(mode="json")
+    return {
+        "id": message.id,
+        "room_id": message.room_id,
+        "content": "" if deleted_for_all else message.content,
+        "image_url": None if deleted_for_all else message.image_url,
+        "deleted_for_all": deleted_for_all,
+        "sender": sender,
+        "is_read": message.is_read,
+        "created_at": message.created_at.isoformat(),
+    }
+
+
+def _resolve_chat_image_path(image_url: str | None, room_id: int):
+    if not image_url or not image_url.startswith(f"/api/media/chat/{room_id}/"):
+        return None
+    relative_path = image_url.removeprefix("/api/media/").lstrip("/")
+    candidate = (settings.media_path / relative_path).resolve()
+    media_root = settings.media_path.resolve()
+    if media_root in candidate.parents or candidate == media_root:
+        return candidate
+    return None
 
 
 class ConnectionManager:
@@ -208,6 +257,42 @@ async def add_room_members(
     return _serialize_room(refreshed_room_result.scalar_one())
 
 
+@router.patch("/rooms/{room_id}", response_model=RoomOut)
+async def update_room(
+    room_id: int,
+    data: RoomUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    room_result = await db.execute(
+        select(ChatRoom)
+        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
+        .where(ChatRoom.id == room_id)
+    )
+    room = room_result.scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    membership_result = await db.execute(
+        select(ChatRoomMember).where(
+            ChatRoomMember.room_id == room_id,
+            ChatRoomMember.user_id == current_user.id,
+        )
+    )
+    if not membership_result.scalar_one_or_none():
+        raise HTTPException(status_code=403, detail="Not a member of this room")
+
+    room.name = data.name.strip()
+    if not room.name:
+        raise HTTPException(status_code=400, detail="Room name is required")
+    if room.is_direct:
+        room.is_direct = False
+    db.add(room)
+    await db.flush()
+    await db.refresh(room, ["members"])
+    return _serialize_room(room)
+
+
 @router.delete("/rooms/{room_id}/leave", status_code=204)
 async def leave_room(
     room_id: int,
@@ -267,13 +352,116 @@ async def get_messages(
     result = await db.execute(
         select(Message)
         .options(selectinload(Message.sender))
-        .where(Message.room_id == room_id)
+        .where(
+            Message.room_id == room_id,
+            Message.id.not_in(
+                select(MessageDeletion.message_id).where(MessageDeletion.user_id == current_user.id)
+            ),
+        )
         .order_by(desc(Message.created_at))
         .offset(skip)
         .limit(limit)
     )
     msgs = result.scalars().all()
-    return list(reversed(msgs))
+    return [_serialize_message(message) for message in reversed(msgs)]
+
+
+@router.post("/rooms/{room_id}/images")
+async def upload_chat_image(
+    room_id: int,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    member = await db.execute(
+        select(ChatRoomMember).where(
+            ChatRoomMember.room_id == room_id,
+            ChatRoomMember.user_id == current_user.id,
+        )
+    )
+    if not member.scalar_one_or_none():
+        raise HTTPException(status_code=403, detail="Not a member of this room")
+
+    if file.content_type not in ALLOWED_CHAT_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG, WEBP и GIF")
+
+    payload = await file.read()
+    if not payload:
+        raise HTTPException(status_code=400, detail="Файл пустой")
+    if len(payload) > settings.MAX_CHAT_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Изображение слишком большое")
+    if not _looks_like_declared_image(payload, file.content_type):
+        raise HTTPException(status_code=400, detail="Файл не похож на выбранный формат изображения")
+
+    images_dir = settings.media_path / "chat" / str(room_id)
+    images_dir.mkdir(parents=True, exist_ok=True)
+
+    extension = ALLOWED_CHAT_IMAGE_TYPES[file.content_type]
+    filename = f"{current_user.id}-{uuid4().hex}{extension}"
+    destination = images_dir / filename
+    destination.write_bytes(payload)
+
+    return {"image_url": f"/api/media/chat/{room_id}/{filename}"}
+
+
+@router.delete("/rooms/{room_id}/messages/{message_id}")
+async def delete_message(
+    room_id: int,
+    message_id: int,
+    scope: str = Query("me", pattern="^(me|all)$"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    member = await db.execute(
+        select(ChatRoomMember).where(
+            ChatRoomMember.room_id == room_id,
+            ChatRoomMember.user_id == current_user.id,
+        )
+    )
+    if not member.scalar_one_or_none():
+        raise HTTPException(status_code=403, detail="Not a member of this room")
+
+    message_result = await db.execute(
+        select(Message)
+        .options(selectinload(Message.sender))
+        .where(Message.id == message_id, Message.room_id == room_id)
+    )
+    message = message_result.scalar_one_or_none()
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+    if scope == "me":
+        existing = await db.execute(
+            select(MessageDeletion).where(
+                MessageDeletion.message_id == message_id,
+                MessageDeletion.user_id == current_user.id,
+            )
+        )
+        if not existing.scalar_one_or_none():
+            db.add(MessageDeletion(message_id=message_id, user_id=current_user.id))
+        return {"status": "deleted", "scope": "me", "message_id": message_id}
+
+    if message.sender_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the sender can delete this message for everyone")
+
+    old_image_path = _resolve_chat_image_path(message.image_url, room_id)
+    message.content = ""
+    message.image_url = None
+    message.deleted_for_all_at = datetime.now(timezone.utc)
+    db.add(message)
+    await db.flush()
+
+    if old_image_path and old_image_path.exists():
+        old_image_path.unlink(missing_ok=True)
+
+    payload = {
+        "type": "message_deleted",
+        "message_id": message_id,
+        "scope": "all",
+        "deleted_for_all": True,
+    }
+    await manager.broadcast(room_id, payload)
+    return {"status": "deleted", "scope": "all", "message_id": message_id}
 
 
 @router.websocket("/ws/{room_id}")
@@ -315,14 +503,19 @@ async def websocket_chat(
                 continue
 
             content = data.get("content", "").strip()
-            if not content:
+            image_url = data.get("image_url", "")
+            image_url = image_url.strip() if isinstance(image_url, str) else ""
+            if not content and not image_url:
                 continue
             if len(content) > 2000:
                 await websocket.send_text(json.dumps({"error": "Message too long"}))
                 continue
+            if image_url and not image_url.startswith(f"/api/media/chat/{room_id}/"):
+                await websocket.send_text(json.dumps({"error": "Invalid image attachment"}))
+                continue
 
             async with get_session_local()() as db:
-                msg = Message(room_id=room_id, sender_id=user.id, content=content)
+                msg = Message(room_id=room_id, sender_id=user.id, content=content, image_url=image_url or None)
                 db.add(msg)
                 await db.flush()
                 await db.refresh(msg, ["sender"])
@@ -340,24 +533,11 @@ async def websocket_chat(
                         user_id=recipient_id,
                         type=NotificationType.chat,
                         title="Новое сообщение",
-                        body=f"@{user.username}: {content[:80]}",
+                        body=f"@{user.username}: {content[:80] if content else 'изображение'}",
                         link="/chat",
                     )
 
-                payload = {
-                    "id": msg.id,
-                    "room_id": msg.room_id,
-                    "content": msg.content,
-                    "sender": {
-                        "id": user.id,
-                        "username": user.username,
-                        "display_name": user.display_name,
-                        "avatar_url": user.avatar_url,
-                        "account_type": user.account_type,
-                    },
-                    "is_read": msg.is_read,
-                    "created_at": msg.created_at.isoformat(),
-                }
+                payload = _serialize_message(msg)
                 await db.commit()
 
             await manager.broadcast(room_id, payload)

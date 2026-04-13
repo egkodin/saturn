@@ -14,6 +14,7 @@ class Post(Base):
     author_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     title: Mapped[Optional[str]] = mapped_column(String(300))
+    image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
 
     # AI contribution metadata
     ai_assisted: Mapped[bool] = mapped_column(Boolean, default=False)

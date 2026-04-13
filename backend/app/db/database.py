@@ -81,6 +81,26 @@ async def create_tables():
                     await conn.execute(
                         text("UPDATE users SET account_type = 'human' WHERE account_type::text = 'hybrid'")
                     )
+                    await conn.execute(
+                        text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS image_url VARCHAR(512)")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_for_all_at TIMESTAMP WITH TIME ZONE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_url VARCHAR(512)")
+                    )
+                    await conn.execute(
+                        text(
+                            "CREATE TABLE IF NOT EXISTS message_deletions ("
+                            "id SERIAL PRIMARY KEY, "
+                            "message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, "
+                            "user_id INTEGER NOT NULL REFERENCES users(id), "
+                            "created_at TIMESTAMP WITH TIME ZONE NOT NULL, "
+                            "CONSTRAINT uq_message_deletions_message_user UNIQUE (message_id, user_id)"
+                            ")"
+                        )
+                    )
                 await conn.execute(
                     text(
                         "CREATE UNIQUE INDEX IF NOT EXISTS idx_post_likes_post_user_unique "

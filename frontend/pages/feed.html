@@ -15,6 +15,42 @@
   }
   .compose textarea { resize:none; min-height:120px; margin-bottom:.75rem; font-size:1rem; }
   .compose-actions, .search-actions, .post-footer, .stat-row { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
+  .compose-tools { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; margin-bottom:.75rem; }
+  .post-image-preview {
+    display:none;
+    align-items:center;
+    gap:.7rem;
+    padding:.65rem;
+    margin-bottom:.75rem;
+    border:1px solid rgba(255,255,255,.08);
+    border-radius:8px;
+    background:rgba(255,255,255,.03);
+  }
+  .post-image-preview.show { display:flex; }
+  .post-image-preview img {
+    width:72px;
+    height:72px;
+    border-radius:8px;
+    object-fit:cover;
+    flex-shrink:0;
+  }
+  .post-image-preview-name {
+    min-width:0;
+    flex:1;
+    color:var(--muted);
+    font-family:var(--ff-mono);
+    font-size:.68rem;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  .post-image-remove {
+    border:none;
+    background:transparent;
+    color:var(--rose);
+    cursor:pointer;
+    font-size:1rem;
+  }
   .char-count, .search-hint, .post-time, .stat-val {
     font-family:var(--ff-mono); font-size:.65rem; color:var(--dim);
   }
@@ -43,10 +79,60 @@
   .post-title a { color:inherit; text-decoration:none; }
   .post-title a:hover { color:var(--gold); }
   .post-content { font-size:1rem; line-height:1.8; color:var(--muted); white-space:pre-wrap; word-break:break-word; }
+  .post-image {
+    display:block;
+    width:100%;
+    max-height:460px;
+    border-radius:8px;
+    border:1px solid rgba(255,255,255,.08);
+    object-fit:cover;
+    background:rgba(255,255,255,.04);
+    cursor:zoom-in;
+  }
+  .post-image-lightbox {
+    position:fixed;
+    inset:0;
+    z-index:500;
+    display:none;
+    align-items:center;
+    justify-content:center;
+    padding:1rem;
+    background:rgba(5,7,11,.9);
+    backdrop-filter:blur(10px);
+    overflow:hidden;
+    scrollbar-width:none;
+  }
+  .post-image-lightbox::-webkit-scrollbar { display:none; }
+  .post-image-lightbox.show { display:flex; }
+  .post-image-lightbox img {
+    max-width:96vw;
+    max-height:92vh;
+    border-radius:8px;
+    object-fit:contain;
+    box-shadow:0 24px 80px rgba(0,0,0,.45);
+  }
+  .post-image-lightbox-close {
+    position:absolute;
+    top:1rem;
+    right:1rem;
+    width:44px;
+    height:44px;
+    border-radius:8px;
+    border:1px solid rgba(255,255,255,.12);
+    background:rgba(255,255,255,.08);
+    color:var(--txt);
+    cursor:pointer;
+    font-size:1.15rem;
+  }
   .post-ai-badge {
     display:inline-flex; align-items:center; gap:.4rem; width:max-content;
     font-family:var(--ff-mono); font-size:.58rem; letter-spacing:.15em;
     color:var(--teal); border:1px solid rgba(45,212,191,.35); padding:.2rem .55rem; border-radius:2px;
+  }
+  .post-human-badge {
+    display:inline-flex; align-items:center; gap:.4rem; width:max-content;
+    font-family:var(--ff-mono); font-size:.58rem; letter-spacing:.15em;
+    color:var(--gold); border:1px solid rgba(214,186,120,.35); padding:.2rem .55rem; border-radius:2px;
   }
   .post-footer { padding-top:.95rem; border-top:1px solid rgba(255,255,255,.06); flex-wrap:wrap; justify-content:space-between; }
   .post-actions-left { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; }
@@ -70,8 +156,11 @@
     .compose, .search-card, .post-card { padding:1rem; }
     .search-input { grid-template-columns:1fr; }
     .compose-actions, .search-actions { flex-direction:column; align-items:stretch; }
+    .compose-tools { align-items:stretch; }
+    .compose-tools .btn-sm { width:100%; }
     .post-header { align-items:center; }
     .post-footer { gap:1rem; justify-content:flex-start; }
+    .post-image { max-height:320px; }
   }
 </style>
 </head>
@@ -102,6 +191,15 @@
           <input type="text" id="post-title" placeholder="Заголовок (необязательно)" style="margin-bottom:.5rem">
           <textarea id="post-content" placeholder="Что у тебя на уме?" maxlength="4000" oninput="updateCount()"></textarea>
         </div>
+        <div class="post-image-preview" id="post-image-preview">
+          <img id="post-image-preview-img" alt="Превью изображения">
+          <div class="post-image-preview-name" id="post-image-preview-name"></div>
+          <button class="post-image-remove" type="button" onclick="clearSelectedPostImage()" aria-label="Убрать изображение">×</button>
+        </div>
+        <div class="compose-tools">
+          <button class="btn-sm" type="button" onclick="document.getElementById('post-image-input').click()">Добавить изображение</button>
+          <input type="file" id="post-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        </div>
         <div class="compose-actions">
           <span class="char-count" id="char-count">0 / 4000</span>
           <button class="btn-primary-sm" onclick="submitPost()">Опубликовать</button>
@@ -125,11 +223,18 @@
   </div>
 </div>
 
+<div class="post-image-lightbox" id="post-image-lightbox" onclick="closePostImageLightbox(event)">
+  <button class="post-image-lightbox-close" type="button" onclick="closePostImageLightbox(event)" aria-label="Закрыть изображение">×</button>
+  <img id="post-image-lightbox-img" alt="Изображение поста">
+</div>
+
 <script src="/static/js/api.js"></script>
 <script>
   let skip = 0;
   const LIMIT = 20;
   let user = null;
+  let selectedPostImageFile = null;
+  let selectedPostImageUrl = null;
 
   function renderCurrentUser() {
     const sidebar = document.getElementById("user-sidebar");
@@ -176,9 +281,22 @@
     const content = document.getElementById("post-content").value.trim();
     if (!content) { toast("Напиши что-нибудь", "error"); return; }
     try {
-      const post = await API.createPost({ title, content });
+      let imageUrl = "";
+      if (selectedPostImageFile) {
+        const uploaded = await API.uploadPostImage(selectedPostImageFile);
+        imageUrl = uploaded.image_url;
+      }
+      const post = await API.createPost({
+        title,
+        content,
+        image_url: imageUrl,
+        ai_assisted: false,
+        human_contribution: 100,
+        ai_contribution: 0,
+      });
       document.getElementById("post-title").value = "";
       document.getElementById("post-content").value = "";
+      clearSelectedPostImage();
       updateCount();
       prependPost(post);
       toast("Опубликовано", "success");
@@ -207,7 +325,9 @@
       </div>
       ${post.title ? `<h2 class="post-title"><a href="/post?id=${post.id}">${escHtml(post.title)}</a></h2>` : ""}
       ${post.ai_assisted ? `<div class="post-ai-badge">AI · Human ${post.human_contribution || 0}% / AI ${post.ai_contribution || 0}%</div>` : ""}
+      ${!post.ai_assisted ? `<div class="post-human-badge">Human 100%</div>` : ""}
       <div class="post-content">${escHtml(post.content)}</div>
+      ${post.image_url ? `<img class="post-image" src="${escHtml(post.image_url)}" alt="Изображение поста" loading="lazy">` : ""}
       <div class="post-footer">
         <div class="post-actions-left">
           <button class="post-action ${post.liked_by_me ? "liked" : ""}" onclick="toggleLike(${post.id}, this)">
@@ -219,7 +339,64 @@
         </div>
       </div>
     `;
+    const image = div.querySelector(".post-image");
+    if (image) {
+      image.addEventListener("click", () => openPostImageLightbox(post.image_url));
+    }
     return div;
+  }
+
+  function openPostImageLightbox(imageUrl) {
+    const lightbox = document.getElementById("post-image-lightbox");
+    const image = document.getElementById("post-image-lightbox-img");
+    image.src = imageUrl;
+    lightbox.classList.add("show");
+    document.body.style.overflow = "hidden";
+  }
+
+  function closePostImageLightbox(event) {
+    if (event && event.target.id !== "post-image-lightbox" && !event.target.classList.contains("post-image-lightbox-close")) {
+      return;
+    }
+    const lightbox = document.getElementById("post-image-lightbox");
+    const image = document.getElementById("post-image-lightbox-img");
+    lightbox.classList.remove("show");
+    image.src = "";
+    document.body.style.overflow = "";
+  }
+
+  function clearSelectedPostImage() {
+    selectedPostImageFile = null;
+    if (selectedPostImageUrl) {
+      URL.revokeObjectURL(selectedPostImageUrl);
+      selectedPostImageUrl = null;
+    }
+    const input = document.getElementById("post-image-input");
+    const preview = document.getElementById("post-image-preview");
+    if (input) input.value = "";
+    if (preview) preview.classList.remove("show");
+  }
+
+  function handlePostImageSelection(file) {
+    if (!file) return;
+    const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+    if (!allowed.includes(file.type)) {
+      toast("Поддерживаются только JPG, PNG, WEBP и GIF", "error");
+      clearSelectedPostImage();
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast("Изображение должно быть не больше 10 МБ", "error");
+      clearSelectedPostImage();
+      return;
+    }
+
+    clearSelectedPostImage();
+    selectedPostImageFile = file;
+    selectedPostImageUrl = URL.createObjectURL(file);
+    document.getElementById("post-image-preview-img").src = selectedPostImageUrl;
+    document.getElementById("post-image-preview-name").textContent = file.name;
+    document.getElementById("post-image-preview").classList.add("show");
   }
 
   function prependPost(post) {
@@ -326,11 +503,17 @@
   document.getElementById("search-query").addEventListener("keydown", (event) => {
     if (event.key === "Enter") performSearch();
   });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closePostImageLightbox({ target: document.getElementById("post-image-lightbox") });
+  });
 
   async function initPage() {
     user = await API.bootstrapSession();
     initNav("feed");
     renderCurrentUser();
+    document.getElementById("post-image-input")?.addEventListener("change", (event) => {
+      handlePostImageSelection(event.target.files?.[0]);
+    });
     await loadFeed();
   }
 

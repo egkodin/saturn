@@ -37,10 +37,16 @@ class RoomMembersAdd(BaseModel):
         return list(dict.fromkeys(normalized))
 
 
+class RoomUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
 class MessageOut(BaseModel):
     id: int
     room_id: int
     content: str
+    image_url: Optional[str] = None
+    deleted_for_all: bool = False
     sender: UserPublic
     is_read: bool
     created_at: datetime

@@ -1,9 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.security import get_current_user, get_optional_current_user
 from app.db.database import get_db
 from app.models.notification import NotificationType
@@ -13,6 +16,36 @@ from app.schemas.post import CommentCreate, CommentOut, PostCreate, PostDetail, 
 from app.services.notifications import create_notification
 
 router = APIRouter(prefix="/posts", tags=["posts"])
+
+ALLOWED_POST_IMAGE_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+
+
+def _looks_like_declared_image(payload: bytes, content_type: str) -> bool:
+    if content_type == "image/jpeg":
+        return payload.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return payload.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/gif":
+        return payload.startswith((b"GIF87a", b"GIF89a"))
+    if content_type == "image/webp":
+        return len(payload) >= 12 and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP"
+    return False
+
+
+def _resolve_post_image_path(image_url: str | None):
+    if not image_url or not image_url.startswith("/api/media/posts/"):
+        return None
+    relative_path = image_url.removeprefix("/api/media/").lstrip("/")
+    candidate = (settings.media_path / relative_path).resolve()
+    media_root = settings.media_path.resolve()
+    if media_root in candidate.parents or candidate == media_root:
+        return candidate
+    return None
 
 
 def _serialize_post(post: Post, viewer: User | None = None) -> PostOut:
@@ -52,10 +85,15 @@ async def create_post(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    image_url = (data.image_url or "").strip() or None
+    if image_url and not image_url.startswith("/api/media/posts/"):
+        raise HTTPException(status_code=400, detail="Invalid post image")
+
     post = Post(
         author_id=current_user.id,
         title=(data.title or "").strip() or None,
         content=data.content.strip(),
+        image_url=image_url,
         ai_assisted=data.ai_assisted,
         human_contribution=data.human_contribution,
         ai_contribution=data.ai_contribution,
@@ -65,6 +103,33 @@ async def create_post(
     await db.flush()
     await db.refresh(post, ["author", "comments", "post_likes"])
     return _serialize_post(post, current_user)
+
+
+@router.post("/images")
+async def upload_post_image(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+):
+    if file.content_type not in ALLOWED_POST_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG, WEBP и GIF")
+
+    payload = await file.read()
+    if not payload:
+        raise HTTPException(status_code=400, detail="Файл пустой")
+    if len(payload) > settings.MAX_POST_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Изображение слишком большое")
+    if not _looks_like_declared_image(payload, file.content_type):
+        raise HTTPException(status_code=400, detail="Файл не похож на выбранный формат изображения")
+
+    images_dir = settings.media_path / "posts"
+    images_dir.mkdir(parents=True, exist_ok=True)
+
+    extension = ALLOWED_POST_IMAGE_TYPES[file.content_type]
+    filename = f"{current_user.id}-{uuid4().hex}{extension}"
+    destination = images_dir / filename
+    destination.write_bytes(payload)
+
+    return {"image_url": f"/api/media/posts/{filename}"}
 
 
 @router.get("/{post_id}", response_model=PostDetail)
@@ -114,6 +179,15 @@ async def update_post(
         post.title = data.title.strip() or None
     if data.content is not None:
         post.content = data.content.strip()
+    if data.image_url is not None:
+        old_image_url = post.image_url
+        old_image_path = _resolve_post_image_path(post.image_url)
+        new_image_url = data.image_url.strip() or None
+        if new_image_url and not new_image_url.startswith("/api/media/posts/"):
+            raise HTTPException(status_code=400, detail="Invalid post image")
+        post.image_url = new_image_url
+        if old_image_path and old_image_path.exists() and old_image_url != new_image_url:
+            old_image_path.unlink(missing_ok=True)
     db.add(post)
     await db.flush()
     await db.refresh(post, ["author", "comments", "post_likes"])
@@ -132,7 +206,10 @@ async def delete_post(
         raise HTTPException(status_code=404, detail="Post not found")
     if post.author_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not your post")
+    image_path = _resolve_post_image_path(post.image_url)
     await db.delete(post)
+    if image_path and image_path.exists():
+        image_path.unlink(missing_ok=True)
 
 
 @router.post("/{post_id}/like", status_code=200)

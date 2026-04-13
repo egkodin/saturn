@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     LOG_DIR: str = "logs"
     MEDIA_DIR: str = "media"
     MAX_AVATAR_UPLOAD_BYTES: int = 5 * 1024 * 1024
+    MAX_CHAT_IMAGE_UPLOAD_BYTES: int = 10 * 1024 * 1024
+    MAX_POST_IMAGE_UPLOAD_BYTES: int = 10 * 1024 * 1024
 
     SECRET_KEY: str = "change-me-in-production-min-32-chars-long"
     ALGORITHM: str = "HS256"

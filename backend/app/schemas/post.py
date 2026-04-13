@@ -9,6 +9,7 @@ from app.schemas.auth import UserPublic
 class PostCreate(BaseModel):
     title: Optional[str] = None
     content: str = Field(min_length=1, max_length=4000)
+    image_url: Optional[str] = Field(default=None, max_length=512)
     ai_assisted: bool = False
     human_contribution: Optional[int] = Field(default=None, ge=0, le=100)
     ai_contribution: Optional[int] = Field(default=None, ge=0, le=100)
@@ -18,6 +19,7 @@ class PostCreate(BaseModel):
 class PostUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = Field(default=None, min_length=1, max_length=4000)
+    image_url: Optional[str] = Field(default=None, max_length=512)
 
 
 class CommentCreate(BaseModel):
@@ -37,6 +39,7 @@ class PostOut(BaseModel):
     id: int
     title: Optional[str]
     content: str
+    image_url: Optional[str] = None
     author: UserPublic
     ai_assisted: bool
     human_contribution: Optional[int]

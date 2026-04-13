@@ -159,6 +159,11 @@ const API = (() => {
 
     async getFeed(skip = 0, limit = 20) { return request(`/posts/?skip=${skip}&limit=${limit}`); },
     async createPost(data) { return request("/posts/", { method: "POST", body: JSON.stringify(data) }); },
+    async uploadPostImage(file) {
+      const body = new FormData();
+      body.append("file", file);
+      return request("/posts/images", { method: "POST", body });
+    },
     async getPost(id) { return request(`/posts/${id}`); },
     async updatePost(id, data) { return request(`/posts/${id}`, { method: "PATCH", body: JSON.stringify(data) }); },
     async deletePost(id) { return request(`/posts/${id}`, { method: "DELETE" }); },
@@ -170,6 +175,9 @@ const API = (() => {
 
     async getRooms() { return request("/chat/rooms"); },
     async createRoom(data) { return request("/chat/rooms", { method: "POST", body: JSON.stringify(data) }); },
+    async updateRoom(roomId, data) {
+      return request(`/chat/rooms/${roomId}`, { method: "PATCH", body: JSON.stringify(data) });
+    },
     async addRoomMembers(roomId, usernames) {
       return request(`/chat/rooms/${roomId}/members`, {
         method: "POST",
@@ -178,6 +186,16 @@ const API = (() => {
     },
     async leaveRoom(roomId) { return request(`/chat/rooms/${roomId}/leave`, { method: "DELETE" }); },
     async getMessages(roomId, skip = 0) { return request(`/chat/rooms/${roomId}/messages?skip=${skip}&limit=50`); },
+    async uploadChatImage(roomId, file) {
+      const body = new FormData();
+      body.append("file", file);
+      return request(`/chat/rooms/${roomId}/images`, { method: "POST", body });
+    },
+    async deleteMessage(roomId, messageId, scope = "me") {
+      return request(`/chat/rooms/${roomId}/messages/${messageId}?scope=${encodeURIComponent(scope)}`, {
+        method: "DELETE",
+      });
+    },
 
     async getSessions() { return request("/collab/sessions"); },
     async createSession(title) {

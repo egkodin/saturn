@@ -105,6 +105,7 @@ def upgrade() -> None:
             sa.Column("author_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
             sa.Column("content", sa.Text(), nullable=False),
             sa.Column("title", sa.String(length=300), nullable=True),
+            sa.Column("image_url", sa.String(length=512), nullable=True),
             sa.Column("ai_assisted", sa.Boolean(), nullable=False, server_default=sa.false()),
             sa.Column("human_contribution", sa.Integer(), nullable=True),
             sa.Column("ai_contribution", sa.Integer(), nullable=True),
@@ -175,10 +176,22 @@ def upgrade() -> None:
             sa.Column("room_id", sa.Integer(), sa.ForeignKey("chat_rooms.id"), nullable=False),
             sa.Column("sender_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
             sa.Column("content", sa.Text(), nullable=False),
+            sa.Column("image_url", sa.String(length=512), nullable=True),
+            sa.Column("deleted_for_all_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("is_read", sa.Boolean(), nullable=False, server_default=sa.false()),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         )
         op.create_index("ix_messages_id", "messages", ["id"])
+
+    if "message_deletions" not in existing_tables:
+        op.create_table(
+            "message_deletions",
+            sa.Column("id", sa.Integer(), primary_key=True),
+            sa.Column("message_id", sa.Integer(), sa.ForeignKey("messages.id", ondelete="CASCADE"), nullable=False),
+            sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+            sa.UniqueConstraint("message_id", "user_id", name="uq_message_deletions_message_user"),
+        )
 
     if "post_likes" not in existing_tables:
         op.create_table(
@@ -197,6 +210,9 @@ def downgrade() -> None:
 
     if "post_likes" in existing_tables:
         op.drop_table("post_likes")
+
+    if "message_deletions" in existing_tables:
+        op.drop_table("message_deletions")
 
     if "messages" in existing_tables:
         op.execute(sa.text("DROP INDEX IF EXISTS ix_messages_id"))
