@@ -103,6 +103,12 @@
     letter-spacing:.08em;
     text-transform:uppercase;
   }
+  .post-actions {
+    display:flex;
+    align-items:center;
+    gap:.75rem;
+    flex-wrap:wrap;
+  }
   .comments-shell { display:grid; gap:1rem; }
   .comment-form {
     display:grid;
@@ -237,6 +243,7 @@
 
   function renderPost(post) {
     document.title = `${post.title || "Пост"} — Saturn`;
+    const isOwnPost = currentUser && currentUser.id === post.author.id;
     const shell = document.getElementById("post-shell");
     shell.innerHTML = `
       <div class="post-stack">
@@ -251,7 +258,10 @@
               <div class="post-time">${formatDate(post.created_at)}</div>
             </div>
           </div>
-          <a class="btn-sm" href="/feed">К ленте</a>
+          <div class="post-actions">
+            ${isOwnPost ? '<button class="btn-sm" type="button" onclick="deleteCurrentPost()">Удалить</button>' : ""}
+            <a class="btn-sm" href="/feed">К ленте</a>
+          </div>
         </div>
         ${post.title ? `<h1 class="post-title">${escHtml(post.title)}</h1>` : ""}
         ${post.ai_assisted ? `<div class="post-ai-badge">AI · Human ${post.human_contribution || 0}% / AI ${post.ai_contribution || 0}%</div>` : ""}
@@ -381,6 +391,33 @@
       document.getElementById("side-like-count").textContent = result.likes;
     } catch (e) {
       toast(e.detail || "Не удалось поставить лайк", "error");
+    }
+  }
+
+  async function deleteCurrentPost() {
+    if (!currentUser || !currentPost) {
+      window.location.href = "/login";
+      return;
+    }
+    if (currentUser.id !== currentPost.author.id) {
+      toast("Можно удалить только свой пост", "error");
+      return;
+    }
+    const approved = await confirmAction({
+      title: "Удалить пост?",
+      text: "Пост и его обсуждение будут удалены. Это действие нельзя отменить.",
+      confirmLabel: "Удалить",
+    });
+    if (!approved) return;
+
+    try {
+      await API.deletePost(currentPost.id);
+      toast("Пост удалён", "success");
+      setTimeout(() => {
+        window.location.href = "/feed";
+      }, 300);
+    } catch (e) {
+      toast(e.detail || "Не удалось удалить пост", "error");
     }
   }
 

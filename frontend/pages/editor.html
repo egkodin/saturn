@@ -49,6 +49,7 @@
     padding:.85rem;
     display:grid;
     gap:.75rem;
+    align-content:start;
   }
   .session-item, .version-card {
     text-align:left;
@@ -60,11 +61,28 @@
     padding:1rem;
     cursor:pointer;
   }
+  .session-item {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:start;
+    gap:.8rem;
+    min-height:92px;
+  }
   .session-item.active, .session-item:hover, .version-card:hover {
     border-color:rgba(214,186,120,.24);
     background:rgba(214,186,120,.07);
   }
-  .session-name { font-family:var(--ff-sans); font-size:.96rem; font-weight:700; }
+  .session-main { min-width:0; }
+  .session-name {
+    font-family:var(--ff-sans);
+    font-size:.96rem;
+    font-weight:700;
+    line-height:1.3;
+    display:-webkit-box;
+    -webkit-line-clamp:2;
+    -webkit-box-orient:vertical;
+    overflow:hidden;
+  }
   .session-meta, .version-meta, .save-status {
     margin-top:.25rem;
     font-family:var(--ff-sans);
@@ -73,6 +91,30 @@
     color:var(--dim);
     letter-spacing:.04em;
     text-transform:uppercase;
+  }
+  .session-actions {
+    display:flex;
+    flex-direction:column;
+    align-items:flex-end;
+    gap:.5rem;
+  }
+  .icon-mini-btn {
+    width:34px;
+    height:34px;
+    border-radius:12px;
+    border:1px solid rgba(255,255,255,.07);
+    background:rgba(255,255,255,.03);
+    color:var(--muted);
+    cursor:pointer;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    transition:all .25s ease;
+  }
+  .icon-mini-btn:hover {
+    color:var(--txt);
+    border-color:rgba(255,142,169,.28);
+    background:rgba(255,142,169,.08);
   }
   .editor-main {
     display:flex;
@@ -293,10 +335,15 @@
         const total = session.human_chars + session.ai_chars;
         const aiPct = total ? Math.round((session.ai_chars / total) * 100) : 0;
         return `
-          <button class="session-item ${currentSession?.id === session.id ? "active" : ""}" onclick="openSession(${session.id})">
-            <div class="session-name">${escHtml(session.title || "Без названия")}</div>
-            <div class="session-meta">AI ${aiPct}% · ${new Date(session.updated_at).toLocaleDateString("ru-RU")}</div>
-          </button>
+          <article class="session-item ${currentSession?.id === session.id ? "active" : ""}">
+            <button type="button" class="session-main" onclick="openSession(${session.id})" style="all:unset;cursor:pointer;display:block;min-width:0">
+              <div class="session-name">${escHtml(session.title || "Без названия")}</div>
+              <div class="session-meta">AI ${aiPct}% · ${new Date(session.updated_at).toLocaleDateString("ru-RU")}</div>
+            </button>
+            <div class="session-actions">
+              <button type="button" class="icon-mini-btn" title="Удалить сессию" onclick="deleteSession(${session.id})">×</button>
+            </div>
+          </article>
         `;
       }).join("");
     } catch (e) {
@@ -312,6 +359,34 @@
       toast("Сессия создана", "success");
     } catch (e) {
       toast(e.detail || "Ошибка создания сессии", "error");
+    }
+  }
+
+  async function deleteSession(sessionId) {
+    const approved = await confirmAction({
+      title: "Удалить сессию?",
+      text: "Будут удалены документ, история диалога и сохранённые версии этой сессии.",
+      confirmLabel: "Удалить",
+    });
+    if (!approved) return;
+
+    try {
+      await API.deleteSession(sessionId);
+      if (currentSession?.id === sessionId) {
+        currentSession = null;
+        document.getElementById("editor-empty").style.display = "grid";
+        document.getElementById("editor-area").style.display = "none";
+        document.getElementById("publish-btn").style.display = "none";
+        document.getElementById("editor-title").value = "";
+        document.getElementById("editor-content").value = "";
+        document.getElementById("ai-history").innerHTML = '<div class="history-empty">История диалога появится здесь.</div>';
+        document.getElementById("versions-list").innerHTML = '<div class="history-empty">Версии документа будут здесь.</div>';
+        document.getElementById("contrib-display").style.display = "none";
+      }
+      await loadSessions();
+      toast("Сессия удалена", "success");
+    } catch (e) {
+      toast(e.detail || "Не удалось удалить сессию", "error");
     }
   }
 

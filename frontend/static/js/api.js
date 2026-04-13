@@ -170,6 +170,7 @@ const API = (() => {
 
     async getRooms() { return request("/chat/rooms"); },
     async createRoom(data) { return request("/chat/rooms", { method: "POST", body: JSON.stringify(data) }); },
+    async leaveRoom(roomId) { return request(`/chat/rooms/${roomId}/leave`, { method: "DELETE" }); },
     async getMessages(roomId, skip = 0) { return request(`/chat/rooms/${roomId}/messages?skip=${skip}&limit=50`); },
 
     async getSessions() { return request("/collab/sessions"); },
@@ -214,6 +215,68 @@ const API = (() => {
     clearSession,
     isLoggedIn: () => !!getUser(),
   };
+})();
+
+const Confirm = (() => {
+  let mounted = false;
+  let resolver = null;
+
+  function ensureMounted() {
+    if (mounted) return;
+    mounted = true;
+    const root = document.createElement("div");
+    root.id = "confirm-overlay";
+    root.className = "confirm-overlay";
+    root.innerHTML = `
+      <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="confirm-title" id="confirm-title"></div>
+        <div class="confirm-text" id="confirm-text"></div>
+        <div class="confirm-actions">
+          <button type="button" class="btn-sm" id="confirm-cancel-btn">Отмена</button>
+          <button type="button" class="btn-danger-sm" id="confirm-accept-btn">Подтвердить</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(root);
+
+    root.addEventListener("click", (event) => {
+      if (event.target === root) close(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && root.classList.contains("show")) close(false);
+    });
+    root.querySelector("#confirm-cancel-btn").addEventListener("click", () => close(false));
+    root.querySelector("#confirm-accept-btn").addEventListener("click", () => close(true));
+  }
+
+  function close(result) {
+    const root = document.getElementById("confirm-overlay");
+    if (!root) return;
+    root.classList.remove("show");
+    const done = resolver;
+    resolver = null;
+    if (done) done(result);
+  }
+
+  async function open({
+    title = "Подтвердить действие",
+    text = "Это действие нельзя отменить.",
+    confirmLabel = "Подтвердить",
+    cancelLabel = "Отмена",
+  } = {}) {
+    ensureMounted();
+    const root = document.getElementById("confirm-overlay");
+    root.querySelector("#confirm-title").textContent = title;
+    root.querySelector("#confirm-text").textContent = text;
+    root.querySelector("#confirm-cancel-btn").textContent = cancelLabel;
+    root.querySelector("#confirm-accept-btn").textContent = confirmLabel;
+    root.classList.add("show");
+    return new Promise((resolve) => {
+      resolver = resolve;
+    });
+  }
+
+  return { open };
 })();
 
 function toast(msg, type = "info") {
@@ -268,9 +331,7 @@ function avatarMarkup(user, className = "avatar-shell") {
 }
 
 function readyPage() {
-  requestAnimationFrame(() => {
-    document.body.classList.add("page-ready");
-  });
+  // Intentionally left blank: page transitions are immediate.
 }
 
 function requireAuth() {
@@ -279,6 +340,10 @@ function requireAuth() {
     return false;
   }
   return true;
+}
+
+async function confirmAction(options) {
+  return Confirm.open(options);
 }
 
 async function renderNotifications() {

@@ -116,6 +116,45 @@ async def get_my_rooms(
     return [_serialize_room(room) for room in rooms]
 
 
+@router.delete("/rooms/{room_id}/leave", status_code=204)
+async def leave_room(
+    room_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    room_result = await db.execute(
+        select(ChatRoom)
+        .options(selectinload(ChatRoom.members))
+        .where(ChatRoom.id == room_id)
+    )
+    room = room_result.scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    membership_result = await db.execute(
+        select(ChatRoomMember).where(
+            ChatRoomMember.room_id == room_id,
+            ChatRoomMember.user_id == current_user.id,
+        )
+    )
+    membership = membership_result.scalar_one_or_none()
+    if not membership:
+        raise HTTPException(status_code=403, detail="Not a member of this room")
+
+    await db.delete(membership)
+    await db.flush()
+
+    remaining_members_result = await db.execute(
+        select(ChatRoomMember).where(ChatRoomMember.room_id == room_id)
+    )
+    remaining_members = remaining_members_result.scalars().all()
+    if not remaining_members:
+        messages_result = await db.execute(select(Message).where(Message.room_id == room_id))
+        for message in messages_result.scalars().all():
+            await db.delete(message)
+        await db.delete(room)
+
+
 @router.get("/rooms/{room_id}/messages", response_model=list[MessageOut])
 async def get_messages(
     room_id: int,

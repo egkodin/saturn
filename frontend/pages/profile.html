@@ -125,6 +125,12 @@
     border:1px solid rgba(255,255,255,.06);
     background:rgba(255,255,255,.02);
   }
+  .profile-post-head {
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    gap:1rem;
+  }
   .profile-post-title {
     font-family:var(--ff-sans);
     font-size:1.12rem;
@@ -328,6 +334,7 @@
 
 <script src="/static/js/api.js"></script>
 <script>
+  let currentUser = null;
   let cropState = {
     fileName: "avatar.png",
     image: null,
@@ -365,6 +372,9 @@
 
   function renderPosts(posts) {
     const postsList = document.getElementById("posts-list");
+    const params = new URLSearchParams(window.location.search);
+    const viewedUsername = params.get("u") || currentUser?.username;
+    const canManagePosts = currentUser && currentUser.username === viewedUsername;
     if (!posts.length) {
       postsList.innerHTML = '<div class="empty">Публикаций пока нет.</div>';
       return;
@@ -372,7 +382,10 @@
 
     postsList.innerHTML = posts.map((post) => `
       <article class="profile-post">
-        <div class="profile-post-title"><a href="/post?id=${post.id}">${escHtml(post.title || "Без названия")}</a></div>
+        <div class="profile-post-head">
+          <div class="profile-post-title"><a href="/post?id=${post.id}">${escHtml(post.title || "Без названия")}</a></div>
+          ${canManagePosts ? `<button class="btn-sm" type="button" onclick="deletePost(${post.id})">Удалить</button>` : ""}
+        </div>
         <div class="profile-post-meta">${formatDate(post.created_at)} · ${post.likes} likes · ${post.comments_count || 0} comments</div>
         ${post.ai_assisted ? '<div class="profile-post-badge">AI</div>' : ""}
         <div class="profile-post-content">${escHtml((post.content || "").slice(0, 320))}${(post.content || "").length > 320 ? "..." : ""}</div>
@@ -381,7 +394,7 @@
   }
 
   async function loadProfile() {
-    const me = API.getUser();
+    const me = currentUser;
     const params = new URLSearchParams(window.location.search);
     const username = params.get("u") || me?.username;
     if (!username) {
@@ -421,6 +434,27 @@
       await loadProfile();
     } catch (e) {
       toast(e.detail || "Не удалось сохранить профиль", "error");
+    }
+  }
+
+  async function deletePost(postId) {
+    if (!currentUser) {
+      window.location.href = "/login";
+      return;
+    }
+    const approved = await confirmAction({
+      title: "Удалить пост?",
+      text: "Публикация исчезнет из профиля, ленты и страницы обсуждения.",
+      confirmLabel: "Удалить",
+    });
+    if (!approved) return;
+
+    try {
+      await API.deletePost(postId);
+      toast("Пост удалён", "success");
+      await loadProfile();
+    } catch (e) {
+      toast(e.detail || "Не удалось удалить пост", "error");
     }
   }
 
@@ -593,7 +627,7 @@
   }
 
   async function initPage() {
-    await API.bootstrapSession();
+    currentUser = await API.bootstrapSession();
     initNav("profile");
     setupCropInteractions();
     await loadProfile();

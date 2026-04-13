@@ -127,6 +127,12 @@
     justify-content:space-between;
     gap:1rem;
   }
+  .chat-header-actions {
+    display:flex;
+    align-items:center;
+    gap:.75rem;
+    flex-wrap:wrap;
+  }
   .messages-wrap {
     flex:1;
     overflow:auto;
@@ -278,7 +284,10 @@
         <div class="chat-room-name" id="chat-room-name" style="font-family:var(--ff-sans);font-size:1rem"></div>
         <div class="chat-room-type" id="chat-room-members"></div>
       </div>
-      <a class="btn-sm" href="/feed">К ленте</a>
+      <div class="chat-header-actions">
+        <button class="btn-sm" type="button" onclick="leaveCurrentRoom()">Выйти</button>
+        <a class="btn-sm" href="/feed">К ленте</a>
+      </div>
     </div>
 
     <div id="chat-empty" class="chat-empty">
@@ -401,6 +410,35 @@
       const wrap = document.getElementById("messages-wrap");
       wrap.scrollTop = wrap.scrollHeight;
     };
+  }
+
+  async function leaveCurrentRoom() {
+    if (!currentRoom) return;
+    const approved = await confirmAction({
+      title: "Выйти из комнаты?",
+      text: "Ты перестанешь видеть сообщения этой комнаты, пока тебя не добавят снова.",
+      confirmLabel: "Выйти",
+    });
+    if (!approved) return;
+
+    try {
+      await API.leaveRoom(currentRoom.id);
+      if (ws) {
+        ws.close();
+        ws = null;
+      }
+      currentRoom = null;
+      document.getElementById("chat-header").style.display = "none";
+      document.getElementById("messages-wrap").style.display = "none";
+      document.getElementById("chat-input-wrap").style.display = "none";
+      document.getElementById("chat-empty").style.display = "grid";
+      document.getElementById("messages-wrap").innerHTML = "";
+      await loadRooms();
+      updateWsStatus("offline", "var(--rose)");
+      toast("Ты вышел из комнаты", "success");
+    } catch (e) {
+      toast(e.detail || "Не удалось выйти из комнаты", "error");
+    }
   }
 
   function appendMsg(msg) {

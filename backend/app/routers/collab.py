@@ -42,7 +42,16 @@ Your role:
 - When generating or editing content, return the FULL updated document
 
 The human and AI contributions are tracked.
-Always be clear, helpful, and creatively engaged."""
+Always be clear, helpful, and creatively engaged.
+
+Critical output rules:
+- Detect the language of the user's latest request and answer in that same language
+- Return only the final revised document text, with no intro, no explanation, no summary, and no commentary
+- Do not say what you changed, do not say that you shortened or expanded the text
+- Do not use Markdown formatting, code fences, headings, bullet lists, or emphasis unless the user explicitly asks for them or they already exist in the document and must be preserved
+- Never start with phrases like "Here is", "I updated", "It looks like", "I've rewritten", or similar
+- The response must be ready to replace the current document immediately
+- If the user asks to shorten, expand, simplify, or improve the text, output only the rewritten text itself"""
 
 
 @router.post("/sessions", response_model=CollabSessionOut, status_code=201)
