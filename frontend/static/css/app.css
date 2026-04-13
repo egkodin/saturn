@@ -414,6 +414,7 @@ label {
   .nav-menu-btn { display: inline-flex; }
   .nav-center {
     display: none;
+    order: 3;
     width: 100%;
     flex-direction: column;
     gap: .5rem;
@@ -426,9 +427,21 @@ label {
   }
   .nav-center.open { display: flex; }
   .nav-right {
-    margin-left: auto;
+    display: none;
+    order: 4;
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
     gap: .5rem;
   }
+  #main-nav.menu-open .nav-right { display: flex; }
+  .nav-right a,
+  .nav-right button {
+    width: 100%;
+    justify-content: center;
+  }
+  .nav-right .icon-btn { border-radius: 999px; }
+  .nav-menu-btn { margin-left: auto; }
   .nav-user-link span { display: none; }
   .notifications-panel {
     right: 1rem;

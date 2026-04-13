@@ -355,7 +355,19 @@ function initNav(activePage) {
   const menuBtn = document.getElementById("nav-menu-btn");
   const navCenter = document.getElementById("nav-center");
   if (menuBtn && navCenter) {
-    menuBtn.addEventListener("click", () => navCenter.classList.toggle("open"));
+    menuBtn.setAttribute("aria-expanded", "false");
+    menuBtn.addEventListener("click", () => {
+      const isOpen = navCenter.classList.toggle("open");
+      nav.classList.toggle("menu-open", isOpen);
+      menuBtn.setAttribute("aria-expanded", String(isOpen));
+    });
+    navCenter.querySelectorAll("a").forEach((link) => {
+      link.addEventListener("click", () => {
+        navCenter.classList.remove("open");
+        nav.classList.remove("menu-open");
+        menuBtn.setAttribute("aria-expanded", "false");
+      });
+    });
   }
 
   const logoutBtn = document.getElementById("logout-btn");
