@@ -258,10 +258,74 @@ body.app-shell {
   border: 1px solid var(--bc, var(--gold));
   padding: .24rem .56rem; border-radius: 999px;
   display: inline-flex; align-items: center; gap: .3rem;
+  flex-shrink: 0;
 }
 .badge::before {
   content: ''; width: 4px; height: 4px;
   border-radius: 50%; background: var(--bc, var(--gold));
+}
+
+.contribution-badge {
+  display: grid;
+  gap: .65rem;
+  width: min(100%, 360px);
+  padding: .85rem .95rem;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 20px;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.02)),
+    rgba(13,17,25,.82);
+  box-shadow: 0 18px 40px rgba(0,0,0,.18);
+}
+.contribution-badge.compact {
+  width: max-content;
+  min-width: 210px;
+  padding: .72rem .82rem;
+  border-radius: 18px;
+}
+.contribution-eyebrow {
+  color: var(--dim);
+  font-family: var(--ff-sans);
+  font-size: .66rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.contribution-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .6rem;
+}
+.contribution-grid.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.contribution-segment {
+  display: grid;
+  gap: .26rem;
+  padding: .72rem .78rem;
+  border-radius: 16px;
+  border: 1px solid rgba(255,255,255,.08);
+  background: rgba(255,255,255,.025);
+}
+.contribution-segment.human {
+  border-color: rgba(214,186,120,.16);
+  background: linear-gradient(180deg, rgba(214,186,120,.12), rgba(214,186,120,.04));
+}
+.contribution-segment.ai {
+  border-color: rgba(98,214,196,.18);
+  background: linear-gradient(180deg, rgba(98,214,196,.12), rgba(98,214,196,.04));
+}
+.contribution-label {
+  color: var(--muted);
+  font-family: var(--ff-sans);
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+.contribution-segment strong {
+  font-family: var(--ff-sans);
+  font-size: 1.12rem;
+  line-height: 1;
 }
 
 /* ── Cards ── */

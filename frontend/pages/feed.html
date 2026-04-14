@@ -124,15 +124,8 @@
     cursor:pointer;
     font-size:1.15rem;
   }
-  .post-ai-badge {
-    display:inline-flex; align-items:center; gap:.4rem; width:max-content;
-    font-family:var(--ff-mono); font-size:.58rem; letter-spacing:.15em;
-    color:var(--teal); border:1px solid rgba(45,212,191,.35); padding:.2rem .55rem; border-radius:2px;
-  }
-  .post-human-badge {
-    display:inline-flex; align-items:center; gap:.4rem; width:max-content;
-    font-family:var(--ff-mono); font-size:.58rem; letter-spacing:.15em;
-    color:var(--gold); border:1px solid rgba(214,186,120,.35); padding:.2rem .55rem; border-radius:2px;
+  .post-contribution {
+    margin-top:.15rem;
   }
   .post-footer { padding-top:.95rem; border-top:1px solid rgba(255,255,255,.06); flex-wrap:wrap; justify-content:space-between; }
   .post-actions-left { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; }
@@ -324,8 +317,7 @@
         ${isOwn ? `<button class="post-action" onclick="deletePost(${post.id})">Удалить</button>` : ""}
       </div>
       ${post.title ? `<h2 class="post-title"><a href="/post?id=${post.id}">${escHtml(post.title)}</a></h2>` : ""}
-      ${post.ai_assisted ? `<div class="post-ai-badge">AI · Human ${post.human_contribution || 0}% / AI ${post.ai_contribution || 0}%</div>` : ""}
-      ${!post.ai_assisted ? `<div class="post-human-badge">Human 100%</div>` : ""}
+      <div class="post-contribution">${contributionBadge(post)}</div>
       <div class="post-content">${escHtml(post.content)}</div>
       ${post.image_url ? `<img class="post-image" src="${escHtml(post.image_url)}" alt="Изображение поста" loading="lazy">` : ""}
       <div class="post-footer">

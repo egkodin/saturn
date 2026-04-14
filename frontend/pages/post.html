@@ -141,18 +141,8 @@
   }
   .post-like:hover,
   .post-like.liked { color:var(--gold); }
-  .post-human-badge {
-    display:inline-flex;
-    align-items:center;
-    gap:.4rem;
-    width:max-content;
-    font-family:var(--ff-mono);
-    font-size:.58rem;
-    letter-spacing:.15em;
-    color:var(--gold);
-    border:1px solid rgba(214,186,120,.35);
-    padding:.2rem .55rem;
-    border-radius:2px;
+  .post-contribution {
+    margin-top:.15rem;
   }
   .post-comment-count {
     color:var(--dim);
@@ -328,8 +318,7 @@
           </div>
         </div>
         ${post.title ? `<h1 class="post-title">${escHtml(post.title)}</h1>` : ""}
-        ${post.ai_assisted ? `<div class="post-ai-badge">AI · Human ${post.human_contribution || 0}% / AI ${post.ai_contribution || 0}%</div>` : ""}
-        ${!post.ai_assisted ? `<div class="post-human-badge">Human 100%</div>` : ""}
+        <div class="post-contribution">${contributionBadge(post)}</div>
         <div class="post-content">${escHtml(post.content)}</div>
         ${post.image_url ? `<img class="post-image" src="${escHtml(post.image_url)}" alt="Изображение поста" loading="lazy">` : ""}
         <div class="post-toolbar">

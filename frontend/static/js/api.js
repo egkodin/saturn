@@ -325,6 +325,14 @@ function formatDate(iso) {
   return d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
 }
 
+function refreshRelativeTimestamps(root = document) {
+  root.querySelectorAll("[data-time-iso]").forEach((node) => {
+    const iso = node.getAttribute("data-time-iso");
+    if (!iso) return;
+    node.textContent = formatDate(iso);
+  });
+}
+
 function accountBadge(type) {
   const map = {
     human: { label: "Human", color: "#c8a84b" },
@@ -333,6 +341,41 @@ function accountBadge(type) {
   };
   const badge = map[type] || map.human;
   return `<span class="badge" style="--bc:${badge.color}">${badge.label}</span>`;
+}
+
+function contributionBadge(post, options = {}) {
+  const compact = Boolean(options.compact);
+  if (!post?.ai_assisted) {
+    return `
+      <div class="contribution-badge contribution-badge-human-only ${compact ? "compact" : ""}">
+        <span class="contribution-eyebrow">Авторство</span>
+        <div class="contribution-grid single">
+          <div class="contribution-segment human">
+            <span class="contribution-label">Человек</span>
+            <strong>100%</strong>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const human = Math.max(0, Math.min(100, Number(post.human_contribution ?? 0)));
+  const ai = Math.max(0, Math.min(100, Number(post.ai_contribution ?? 0)));
+  return `
+    <div class="contribution-badge ${compact ? "compact" : ""}">
+      <span class="contribution-eyebrow">Соавторство</span>
+      <div class="contribution-grid">
+        <div class="contribution-segment human">
+          <span class="contribution-label">Человек</span>
+          <strong>${human}%</strong>
+        </div>
+        <div class="contribution-segment ai">
+          <span class="contribution-label">ИИ</span>
+          <strong>${ai}%</strong>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function escHtml(str) {

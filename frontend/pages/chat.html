@@ -194,6 +194,10 @@
     border-color:rgba(214,186,120,.18);
   }
   .msg-sender {
+    display:flex;
+    align-items:center;
+    gap:.6rem;
+    flex-wrap:wrap;
     font-family:var(--ff-sans);
     font-size:.76rem;
     font-weight:700;
@@ -381,8 +385,6 @@
     font-size:1rem;
     box-shadow:0 18px 36px rgba(214,186,120,.22);
   }
-  .status { display:flex; align-items:center; gap:.5rem; }
-  .status-dot { width:9px; height:9px; border-radius:50%; background:var(--green); }
   .chat-empty { flex:1; display:grid; place-items:center; color:var(--dim); text-align:center; padding:2rem; }
   .modal-overlay {
     position:fixed; inset:0; background:rgba(9,11,17,.82); display:none; align-items:center; justify-content:center; padding:1rem; z-index:400;
@@ -682,9 +684,7 @@
     <div class="rooms-header">
       <div>
         <div class="section-label" style="margin-bottom:.25rem">Чаты</div>
-        <div class="rooms-title">Комнаты и direct-чаты</div>
       </div>
-      <div class="status"><div class="status-dot" id="status-dot"></div><span class="rooms-title" id="ws-status">offline</span></div>
     </div>
     <div class="rooms-list" id="rooms-list">
       <div class="empty" style="padding:2rem 1rem">Нет комнат</div>
@@ -771,10 +771,7 @@
   let selectedImageUrl = null;
   let messageLongPressTimer = null;
 
-  function updateWsStatus(label, color) {
-    document.getElementById("ws-status").textContent = label;
-    document.getElementById("status-dot").style.background = color;
-  }
+  function updateWsStatus() {}
 
   async function loadRooms() {
     try {
@@ -903,7 +900,7 @@
     div.innerHTML = `
       <div class="msg-avatar">${avatarMarkup(msg.sender)}</div>
       <div class="msg-bubble">
-        ${!isOwn ? `<div class="msg-sender">${escHtml(msg.sender.display_name || msg.sender.username)} ${accountBadge(msg.sender.account_type)}</div>` : ""}
+        ${!isOwn ? `<div class="msg-sender"><span>${escHtml(msg.sender.display_name || msg.sender.username)}</span>${accountBadge(msg.sender.account_type)}</div>` : ""}
         <div class="msg-actions-menu">
           <button class="msg-action-item" type="button" onclick="deleteMessageForMe(${msg.id})">Удалить у себя</button>
           ${isOwn && !isDeleted ? `<button class="msg-action-item danger" type="button" onclick="deleteMessageForAll(${msg.id})">Удалить у всех</button>` : ""}
@@ -911,7 +908,7 @@
         ${isDeleted ? `<div class="msg-text msg-deleted-text">Сообщение удалено</div>` : ""}
         ${!isDeleted && hasText ? `<div class="msg-text">${escHtml(msg.content)}</div>` : ""}
         ${imageUrl ? `<img class="msg-image ${hasText ? "" : "only"}" src="${escHtml(imageUrl)}" alt="Изображение в чате" loading="lazy">` : ""}
-        <div class="msg-time">${formatDate(msg.created_at)}</div>
+        <div class="msg-time" data-time-iso="${escHtml(msg.created_at)}">${formatDate(msg.created_at)}</div>
       </div>
     `;
     const image = div.querySelector(".msg-image");
@@ -974,7 +971,9 @@
     const message = document.querySelector(`.msg[data-message-id="${messageId}"]`);
     if (!message) return;
     const bubble = message.querySelector(".msg-bubble");
-    const time = message.querySelector(".msg-time")?.outerHTML || "";
+    const timeNode = message.querySelector(".msg-time");
+    const timeIso = timeNode?.getAttribute("data-time-iso") || "";
+    const time = timeIso ? `<div class="msg-time" data-time-iso="${escHtml(timeIso)}">${formatDate(timeIso)}</div>` : "";
     const sender = message.querySelector(".msg-sender")?.outerHTML || "";
     const actions = `
       <div class="msg-actions-menu">
@@ -1258,6 +1257,8 @@
     document.getElementById("chat-image-input").addEventListener("change", (event) => {
       handleImageSelection(event.target.files?.[0]);
     });
+    refreshRelativeTimestamps();
+    setInterval(() => refreshRelativeTimestamps(document.getElementById("messages-wrap")), 30_000);
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") closeImageLightbox({ target: document.getElementById("image-lightbox") });
       if (event.key === "Escape") closeChatActions();
