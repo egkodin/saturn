@@ -353,15 +353,27 @@ function contributionBadge(post, options = {}) {
     if (!post?.ai_assisted) {
       return `
         <span class="contribution-badge contribution-badge-micro contribution-badge-human-only" title="Авторство: человек 100%">
-          <span class="contribution-micro-value human"><span class="contribution-micro-name">ЧЕЛОВЕК</span><span class="contribution-micro-percent">100%</span></span>
+          <span class="contribution-micro-row human">
+            <span class="contribution-micro-dot" aria-hidden="true"></span>
+            <span class="contribution-micro-name">ЧЕЛОВЕК</span>
+            <span class="contribution-micro-percent">100%</span>
+          </span>
         </span>
       `;
     }
 
     return `
       <span class="contribution-badge contribution-badge-micro" title="Соавторство: человек ${human}%, ИИ ${ai}%">
-        <span class="contribution-micro-value human"><span class="contribution-micro-name">ЧЕЛОВЕК</span><span class="contribution-micro-percent">${human}%</span></span>
-        <span class="contribution-micro-value ai"><span class="contribution-micro-name">ИИ</span><span class="contribution-micro-percent">${ai}%</span></span>
+        <span class="contribution-micro-row human">
+          <span class="contribution-micro-dot" aria-hidden="true"></span>
+          <span class="contribution-micro-name">ЧЕЛОВЕК</span>
+          <span class="contribution-micro-percent">${human}%</span>
+        </span>
+        <span class="contribution-micro-row ai">
+          <span class="contribution-micro-dot" aria-hidden="true"></span>
+          <span class="contribution-micro-name">ИИ</span>
+          <span class="contribution-micro-percent">${ai}%</span>
+        </span>
       </span>
     `;
   }

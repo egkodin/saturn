@@ -285,54 +285,57 @@ body.app-shell {
 }
 .contribution-badge.contribution-badge-micro {
   display: inline-grid;
-  gap: .24rem;
+  gap: .22rem;
   width: auto;
   min-width: 0;
-  padding: .42rem .58rem;
-  border-radius: 16px;
-  border-color: rgba(255,255,255,.08);
+  min-width: 132px;
+  padding: .36rem .48rem;
+  border-radius: 14px;
+  border-color: rgba(255,255,255,.06);
   background:
-    linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.02)),
-    rgba(13,17,25,.88);
-  box-shadow: 0 12px 24px rgba(0,0,0,.18);
-  backdrop-filter: blur(12px);
+    linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.015)),
+    rgba(12,16,24,.78);
+  box-shadow: 0 10px 20px rgba(0,0,0,.14);
+  backdrop-filter: blur(10px);
 }
-.contribution-micro-value {
-  display: inline-grid;
-  grid-template-columns: auto auto;
+.contribution-micro-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: .38rem;
   color: var(--txt);
   font-family: var(--ff-sans);
   font-size: .58rem;
   font-weight: 700;
-  letter-spacing: .08em;
+  letter-spacing: .05em;
   white-space: nowrap;
   text-transform: uppercase;
 }
-.contribution-micro-value::before {
-  content: "";
+.contribution-micro-dot {
   width: 5px;
   height: 5px;
   border-radius: 999px;
   flex-shrink: 0;
-  align-self: center;
+  display: inline-block;
 }
-.contribution-micro-value.human::before {
+.contribution-micro-row.human .contribution-micro-dot {
   background: var(--gold);
-  box-shadow: 0 0 0 4px rgba(214,186,120,.12);
+  box-shadow: 0 0 0 3px rgba(214,186,120,.1);
 }
-.contribution-micro-value.ai::before {
+.contribution-micro-row.ai .contribution-micro-dot {
   background: #62d6c4;
-  box-shadow: 0 0 0 4px rgba(98,214,196,.12);
+  box-shadow: 0 0 0 3px rgba(98,214,196,.1);
 }
 .contribution-micro-name {
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .contribution-micro-percent {
   color: var(--txt);
   letter-spacing: .02em;
-  font-size: .6rem;
+  font-size: .62rem;
+  font-weight: 800;
 }
 .contribution-eyebrow {
   color: var(--dim);
