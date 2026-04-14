@@ -279,9 +279,55 @@ body.app-shell {
 }
 .contribution-badge.compact {
   width: max-content;
-  min-width: 210px;
-  padding: .72rem .82rem;
-  border-radius: 18px;
+  min-width: 0;
+  padding: .56rem .68rem;
+  border-radius: 16px;
+}
+.contribution-badge.contribution-badge-micro {
+  display: inline-flex;
+  align-items: center;
+  gap: .42rem;
+  width: auto;
+  min-width: 0;
+  padding: .34rem .56rem;
+  border-radius: 999px;
+  border-color: rgba(255,255,255,.08);
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.02)),
+    rgba(13,17,25,.88);
+  box-shadow: 0 12px 24px rgba(0,0,0,.18);
+  backdrop-filter: blur(12px);
+}
+.contribution-micro-value {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  color: var(--txt);
+  font-family: var(--ff-sans);
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.contribution-micro-value::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.contribution-micro-value.human::before {
+  background: var(--gold);
+  box-shadow: 0 0 0 4px rgba(214,186,120,.12);
+}
+.contribution-micro-value.ai::before {
+  background: #62d6c4;
+  box-shadow: 0 0 0 4px rgba(98,214,196,.12);
+}
+.contribution-micro-divider {
+  width: 1px;
+  height: .72rem;
+  background: rgba(255,255,255,.1);
 }
 .contribution-eyebrow {
   color: var(--dim);

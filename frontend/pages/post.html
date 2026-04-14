@@ -154,9 +154,11 @@
   .post-actions {
     display:flex;
     align-items:center;
+    justify-content:flex-end;
     gap:.75rem;
     flex-wrap:wrap;
   }
+  .post-actions .post-contribution { margin:0; }
   .comments-shell { display:grid; gap:1rem; }
   .comment-form {
     display:grid;
@@ -313,12 +315,12 @@
             </div>
           </div>
           <div class="post-actions">
+            <div class="post-contribution">${contributionBadge(post, { micro: true })}</div>
             ${isOwnPost ? '<button class="btn-sm" type="button" onclick="deleteCurrentPost()">Удалить</button>' : ""}
             <a class="btn-sm" href="/feed">К ленте</a>
           </div>
         </div>
         ${post.title ? `<h1 class="post-title">${escHtml(post.title)}</h1>` : ""}
-        <div class="post-contribution">${contributionBadge(post)}</div>
         <div class="post-content">${escHtml(post.content)}</div>
         ${post.image_url ? `<img class="post-image" src="${escHtml(post.image_url)}" alt="Изображение поста" loading="lazy">` : ""}
         <div class="post-toolbar">

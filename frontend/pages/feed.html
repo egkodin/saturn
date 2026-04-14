@@ -66,12 +66,20 @@
   .search-pill:hover { border-color:var(--brite); }
   .search-pill small { display:block; color:var(--dim); font-family:var(--ff-mono); font-size:.62rem; margin-top:.15rem; }
   .post-card { display:grid; gap:1rem; padding:1.35rem; }
-  .post-header { display:flex; align-items:flex-start; gap:.75rem; }
+  .post-header { display:flex; align-items:flex-start; justify-content:space-between; gap:.75rem; }
   .post-avatar {
     width:48px; height:48px; border-radius:50%; background:var(--surface); border:1px solid var(--border);
     display:flex; align-items:center; justify-content:center; font-family:var(--ff-sans); color:var(--gold); flex-shrink:0; overflow:hidden;
   }
   .post-meta { min-width:0; flex:1; }
+  .post-head-actions {
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+    gap:.45rem;
+    flex-wrap:wrap;
+    flex-shrink:0;
+  }
   .post-author-row { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
   .post-author-link, .mini-link { color:var(--txt); text-decoration:none; }
   .post-author-link:hover, .mini-link:hover { color:var(--gold); }
@@ -124,8 +132,13 @@
     cursor:pointer;
     font-size:1.15rem;
   }
-  .post-contribution {
-    margin-top:.15rem;
+  .post-contribution { margin:0; }
+  .post-action-corner {
+    padding:.42rem .7rem;
+    border:1px solid rgba(255,255,255,.08);
+    border-radius:999px;
+    background:rgba(255,255,255,.02);
+    line-height:1;
   }
   .post-footer { padding-top:.95rem; border-top:1px solid rgba(255,255,255,.06); flex-wrap:wrap; justify-content:space-between; }
   .post-actions-left { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; }
@@ -306,18 +319,22 @@
     const isOwn = user && user.id === post.author.id;
     div.innerHTML = `
       <div class="post-header">
-        <div class="post-avatar">${avatarMarkup(post.author)}</div>
-        <div class="post-meta">
-          <div class="post-author-row">
-            <a class="post-author-link" href="/profile?u=${encodeURIComponent(post.author.username)}">${escHtml(post.author.display_name || post.author.username)}</a>
-            ${accountBadge(post.author.account_type)}
+        <div style="display:flex; align-items:flex-start; gap:.75rem; min-width:0; flex:1">
+          <div class="post-avatar">${avatarMarkup(post.author)}</div>
+          <div class="post-meta">
+            <div class="post-author-row">
+              <a class="post-author-link" href="/profile?u=${encodeURIComponent(post.author.username)}">${escHtml(post.author.display_name || post.author.username)}</a>
+              ${accountBadge(post.author.account_type)}
+            </div>
+            <div class="post-time">${formatDate(post.created_at)}</div>
           </div>
-          <div class="post-time">${formatDate(post.created_at)}</div>
         </div>
-        ${isOwn ? `<button class="post-action" onclick="deletePost(${post.id})">Удалить</button>` : ""}
+        <div class="post-head-actions">
+          <div class="post-contribution">${contributionBadge(post, { micro: true })}</div>
+          ${isOwn ? `<button class="post-action post-action-corner" onclick="deletePost(${post.id})">Удалить</button>` : ""}
+        </div>
       </div>
       ${post.title ? `<h2 class="post-title"><a href="/post?id=${post.id}">${escHtml(post.title)}</a></h2>` : ""}
-      <div class="post-contribution">${contributionBadge(post)}</div>
       <div class="post-content">${escHtml(post.content)}</div>
       ${post.image_url ? `<img class="post-image" src="${escHtml(post.image_url)}" alt="Изображение поста" loading="lazy">` : ""}
       <div class="post-footer">

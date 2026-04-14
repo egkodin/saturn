@@ -345,6 +345,28 @@ function accountBadge(type) {
 
 function contributionBadge(post, options = {}) {
   const compact = Boolean(options.compact);
+  const micro = Boolean(options.micro);
+  const human = Math.max(0, Math.min(100, Number(post?.human_contribution ?? (post?.ai_assisted ? 0 : 100))));
+  const ai = Math.max(0, Math.min(100, Number(post?.ai_contribution ?? 0)));
+
+  if (micro) {
+    if (!post?.ai_assisted) {
+      return `
+        <span class="contribution-badge contribution-badge-micro contribution-badge-human-only" title="Авторство: человек 100%">
+          <span class="contribution-micro-value human">Ч 100%</span>
+        </span>
+      `;
+    }
+
+    return `
+      <span class="contribution-badge contribution-badge-micro" title="Соавторство: человек ${human}%, ИИ ${ai}%">
+        <span class="contribution-micro-value human">Ч ${human}%</span>
+        <span class="contribution-micro-divider" aria-hidden="true"></span>
+        <span class="contribution-micro-value ai">ИИ ${ai}%</span>
+      </span>
+    `;
+  }
+
   if (!post?.ai_assisted) {
     return `
       <div class="contribution-badge contribution-badge-human-only ${compact ? "compact" : ""}">
@@ -359,8 +381,6 @@ function contributionBadge(post, options = {}) {
     `;
   }
 
-  const human = Math.max(0, Math.min(100, Number(post.human_contribution ?? 0)));
-  const ai = Math.max(0, Math.min(100, Number(post.ai_contribution ?? 0)));
   return `
     <div class="contribution-badge ${compact ? "compact" : ""}">
       <span class="contribution-eyebrow">Соавторство</span>
