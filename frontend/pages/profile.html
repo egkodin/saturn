@@ -131,6 +131,14 @@
     justify-content:space-between;
     gap:1rem;
   }
+  .profile-post-actions {
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+    gap:.5rem;
+    flex-wrap:wrap;
+    flex-shrink:0;
+  }
   .profile-post-title {
     font-family:var(--ff-sans);
     font-size:1.12rem;
@@ -203,6 +211,7 @@
   }
   .profile-post-badge {
     width:max-content;
+    margin:0;
   }
 
   .crop-modal {
@@ -424,10 +433,12 @@
       <article class="profile-post">
         <div class="profile-post-head">
           <div class="profile-post-title"><a href="/post?id=${post.id}">${escHtml(post.title || "Без названия")}</a></div>
-          ${canManagePosts ? `<button class="btn-sm" type="button" onclick="deletePost(${post.id})">Удалить</button>` : ""}
+          <div class="profile-post-actions">
+            <div class="profile-post-badge">${contributionBadge(post, { micro: true })}</div>
+            ${canManagePosts ? `<button class="btn-sm" type="button" onclick="deletePost(${post.id})">Удалить</button>` : ""}
+          </div>
         </div>
         <div class="profile-post-meta">${formatDate(post.created_at)} · ${post.likes} likes · ${post.comments_count || 0} comments</div>
-        <div class="profile-post-badge">${contributionBadge(post, { compact: true })}</div>
         <div class="profile-post-content">${escHtml((post.content || "").slice(0, 320))}${(post.content || "").length > 320 ? "..." : ""}</div>
         ${post.image_url ? `<img class="profile-post-image" src="${escHtml(post.image_url)}" alt="Изображение публикации" loading="lazy">` : ""}
       </article>
