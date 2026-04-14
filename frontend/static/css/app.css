@@ -284,13 +284,12 @@ body.app-shell {
   border-radius: 16px;
 }
 .contribution-badge.contribution-badge-micro {
-  display: inline-flex;
-  align-items: center;
-  gap: .42rem;
+  display: inline-grid;
+  gap: .24rem;
   width: auto;
   min-width: 0;
-  padding: .34rem .56rem;
-  border-radius: 999px;
+  padding: .42rem .58rem;
+  border-radius: 16px;
   border-color: rgba(255,255,255,.08);
   background:
     linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.02)),
@@ -299,22 +298,25 @@ body.app-shell {
   backdrop-filter: blur(12px);
 }
 .contribution-micro-value {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: auto auto;
   align-items: center;
-  gap: .32rem;
+  gap: .38rem;
   color: var(--txt);
   font-family: var(--ff-sans);
-  font-size: .62rem;
+  font-size: .58rem;
   font-weight: 700;
-  letter-spacing: .02em;
+  letter-spacing: .08em;
   white-space: nowrap;
+  text-transform: uppercase;
 }
 .contribution-micro-value::before {
   content: "";
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 999px;
   flex-shrink: 0;
+  align-self: center;
 }
 .contribution-micro-value.human::before {
   background: var(--gold);
@@ -324,10 +326,13 @@ body.app-shell {
   background: #62d6c4;
   box-shadow: 0 0 0 4px rgba(98,214,196,.12);
 }
-.contribution-micro-divider {
-  width: 1px;
-  height: .72rem;
-  background: rgba(255,255,255,.1);
+.contribution-micro-name {
+  color: var(--muted);
+}
+.contribution-micro-percent {
+  color: var(--txt);
+  letter-spacing: .02em;
+  font-size: .6rem;
 }
 .contribution-eyebrow {
   color: var(--dim);
