@@ -1065,7 +1065,7 @@
       let imageUrl = "";
       if (selectedImageFile) {
         const uploaded = await API.uploadChatImage(currentRoom.id, selectedImageFile);
-        imageUrl = uploaded.image_url;
+        imageUrl = `/api/chat/rooms/${currentRoom.id}/images/${uploaded.upload_token}`;
       }
       ws.send(JSON.stringify({ content, image_url: imageUrl }));
       input.value = "";

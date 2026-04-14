@@ -48,6 +48,20 @@ def _resolve_post_image_path(image_url: str | None):
     return None
 
 
+def _post_image_belongs_to_user(image_url: str | None, user_id: int) -> bool:
+    if not image_url:
+        return True
+    prefix = f"/api/media/posts/{user_id}-"
+    return image_url.startswith(prefix)
+
+
+def _validate_owned_post_image(image_url: str | None, user_id: int) -> None:
+    if image_url and not image_url.startswith("/api/media/posts/"):
+        raise HTTPException(status_code=400, detail="Invalid post image")
+    if image_url and not _post_image_belongs_to_user(image_url, user_id):
+        raise HTTPException(status_code=403, detail="You can only attach images you uploaded")
+
+
 def _serialize_post(post: Post, viewer: User | None = None) -> PostOut:
     payload = PostOut.model_validate(post, from_attributes=True)
     payload.comments_count = len(post.comments)
@@ -86,8 +100,7 @@ async def create_post(
     current_user: User = Depends(get_current_user),
 ):
     image_url = (data.image_url or "").strip() or None
-    if image_url and not image_url.startswith("/api/media/posts/"):
-        raise HTTPException(status_code=400, detail="Invalid post image")
+    _validate_owned_post_image(image_url, current_user.id)
 
     post = Post(
         author_id=current_user.id,
@@ -183,10 +196,14 @@ async def update_post(
         old_image_url = post.image_url
         old_image_path = _resolve_post_image_path(post.image_url)
         new_image_url = data.image_url.strip() or None
-        if new_image_url and not new_image_url.startswith("/api/media/posts/"):
-            raise HTTPException(status_code=400, detail="Invalid post image")
+        _validate_owned_post_image(new_image_url, current_user.id)
         post.image_url = new_image_url
-        if old_image_path and old_image_path.exists() and old_image_url != new_image_url:
+        if (
+            old_image_path
+            and old_image_path.exists()
+            and old_image_url != new_image_url
+            and _post_image_belongs_to_user(old_image_url, current_user.id)
+        ):
             old_image_path.unlink(missing_ok=True)
     db.add(post)
     await db.flush()
@@ -208,7 +225,7 @@ async def delete_post(
         raise HTTPException(status_code=403, detail="Not your post")
     image_path = _resolve_post_image_path(post.image_url)
     await db.delete(post)
-    if image_path and image_path.exists():
+    if image_path and image_path.exists() and _post_image_belongs_to_user(post.image_url, current_user.id):
         image_path.unlink(missing_ok=True)
 
 

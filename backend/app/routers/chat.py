@@ -1,9 +1,11 @@
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 from typing import Dict, Set
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -60,14 +62,45 @@ def _serialize_message(message: Message) -> dict:
 
 
 def _resolve_chat_image_path(image_url: str | None, room_id: int):
-    if not image_url or not image_url.startswith(f"/api/media/chat/{room_id}/"):
+    if not image_url or not image_url.startswith(f"/api/chat/rooms/{room_id}/images/"):
         return None
-    relative_path = image_url.removeprefix("/api/media/").lstrip("/")
-    candidate = (settings.media_path / relative_path).resolve()
-    media_root = settings.media_path.resolve()
-    if media_root in candidate.parents or candidate == media_root:
+    filename = image_url.rsplit("/", 1)[-1]
+    candidate = (settings.private_media_path / "chat" / str(room_id) / filename).resolve()
+    private_root = settings.private_media_path.resolve()
+    if private_root in candidate.parents or candidate == private_root:
         return candidate
     return None
+
+
+def _chat_private_dir(*parts: str) -> Path:
+    return settings.private_media_path.joinpath("chat", *parts)
+
+
+def _resolve_chat_temp_upload_path(upload_token: str, user_id: int) -> Path | None:
+    safe_token = upload_token.strip()
+    if not safe_token or "/" in safe_token or "\\" in safe_token or ".." in safe_token:
+        return None
+    candidate = (_chat_private_dir("tmp", str(user_id), safe_token)).resolve()
+    private_root = settings.private_media_path.resolve()
+    if private_root in candidate.parents:
+        return candidate
+    return None
+
+
+def _cleanup_expired_temp_chat_uploads() -> None:
+    temp_root = _chat_private_dir("tmp")
+    if not temp_root.exists():
+        return
+    now_ts = datetime.now(timezone.utc).timestamp()
+    ttl = settings.CHAT_TEMP_UPLOAD_TTL_SECONDS
+    for file_path in temp_root.rglob("*"):
+        try:
+            if not file_path.is_file():
+                continue
+            if now_ts - file_path.stat().st_mtime > ttl:
+                file_path.unlink(missing_ok=True)
+        except OSError:
+            continue
 
 
 class ConnectionManager:
@@ -131,6 +164,31 @@ async def _resolve_usernames_to_users(
         raise HTTPException(status_code=400, detail=f"Unknown usernames: {', '.join(missing)}")
 
     return [user for user in users if user.id != current_user_id]
+
+
+async def _require_room_membership(
+    db: AsyncSession,
+    room_id: int,
+    user_id: int,
+) -> ChatRoom:
+    room_result = await db.execute(
+        select(ChatRoom)
+        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
+        .where(ChatRoom.id == room_id)
+    )
+    room = room_result.scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    membership_result = await db.execute(
+        select(ChatRoomMember).where(
+            ChatRoomMember.room_id == room_id,
+            ChatRoomMember.user_id == user_id,
+        )
+    )
+    if not membership_result.scalar_one_or_none():
+        raise HTTPException(status_code=403, detail="Not a member of this room")
+    return room
 
 
 @router.post("/rooms", response_model=RoomOut, status_code=201)
@@ -203,23 +261,7 @@ async def add_room_members(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    room_result = await db.execute(
-        select(ChatRoom)
-        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
-        .where(ChatRoom.id == room_id)
-    )
-    room = room_result.scalar_one_or_none()
-    if not room:
-        raise HTTPException(status_code=404, detail="Room not found")
-
-    membership_result = await db.execute(
-        select(ChatRoomMember).where(
-            ChatRoomMember.room_id == room_id,
-            ChatRoomMember.user_id == current_user.id,
-        )
-    )
-    if not membership_result.scalar_one_or_none():
-        raise HTTPException(status_code=403, detail="Not a member of this room")
+    room = await _require_room_membership(db, room_id, current_user.id)
 
     invited_users = await _resolve_usernames_to_users(
         db,
@@ -264,23 +306,7 @@ async def update_room(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    room_result = await db.execute(
-        select(ChatRoom)
-        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
-        .where(ChatRoom.id == room_id)
-    )
-    room = room_result.scalar_one_or_none()
-    if not room:
-        raise HTTPException(status_code=404, detail="Room not found")
-
-    membership_result = await db.execute(
-        select(ChatRoomMember).where(
-            ChatRoomMember.room_id == room_id,
-            ChatRoomMember.user_id == current_user.id,
-        )
-    )
-    if not membership_result.scalar_one_or_none():
-        raise HTTPException(status_code=403, detail="Not a member of this room")
+    room = await _require_room_membership(db, room_id, current_user.id)
 
     room.name = data.name.strip()
     if not room.name:
@@ -289,8 +315,12 @@ async def update_room(
         room.is_direct = False
     db.add(room)
     await db.flush()
-    await db.refresh(room, ["members"])
-    return _serialize_room(room)
+    refreshed_room_result = await db.execute(
+        select(ChatRoom)
+        .options(selectinload(ChatRoom.members).selectinload(ChatRoomMember.user))
+        .where(ChatRoom.id == room.id)
+    )
+    return _serialize_room(refreshed_room_result.scalar_one())
 
 
 @router.delete("/rooms/{room_id}/leave", status_code=204)
@@ -373,14 +403,7 @@ async def upload_chat_image(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    member = await db.execute(
-        select(ChatRoomMember).where(
-            ChatRoomMember.room_id == room_id,
-            ChatRoomMember.user_id == current_user.id,
-        )
-    )
-    if not member.scalar_one_or_none():
-        raise HTTPException(status_code=403, detail="Not a member of this room")
+    await _require_room_membership(db, room_id, current_user.id)
 
     if file.content_type not in ALLOWED_CHAT_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG, WEBP и GIF")
@@ -393,15 +416,30 @@ async def upload_chat_image(
     if not _looks_like_declared_image(payload, file.content_type):
         raise HTTPException(status_code=400, detail="Файл не похож на выбранный формат изображения")
 
-    images_dir = settings.media_path / "chat" / str(room_id)
-    images_dir.mkdir(parents=True, exist_ok=True)
+    _cleanup_expired_temp_chat_uploads()
+    temp_dir = _chat_private_dir("tmp", str(current_user.id))
+    temp_dir.mkdir(parents=True, exist_ok=True)
 
     extension = ALLOWED_CHAT_IMAGE_TYPES[file.content_type]
-    filename = f"{current_user.id}-{uuid4().hex}{extension}"
-    destination = images_dir / filename
+    upload_token = f"{room_id}-{uuid4().hex}{extension}"
+    destination = temp_dir / upload_token
     destination.write_bytes(payload)
 
-    return {"image_url": f"/api/media/chat/{room_id}/{filename}"}
+    return {"upload_token": upload_token}
+
+
+@router.get("/rooms/{room_id}/images/{filename}")
+async def get_chat_image(
+    room_id: int,
+    filename: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    await _require_room_membership(db, room_id, current_user.id)
+    image_path = _resolve_chat_image_path(f"/api/chat/rooms/{room_id}/images/{filename}", room_id)
+    if not image_path or not image_path.exists() or not image_path.is_file():
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(image_path)
 
 
 @router.delete("/rooms/{room_id}/messages/{message_id}")
@@ -412,14 +450,7 @@ async def delete_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    member = await db.execute(
-        select(ChatRoomMember).where(
-            ChatRoomMember.room_id == room_id,
-            ChatRoomMember.user_id == current_user.id,
-        )
-    )
-    if not member.scalar_one_or_none():
-        raise HTTPException(status_code=403, detail="Not a member of this room")
+    await _require_room_membership(db, room_id, current_user.id)
 
     message_result = await db.execute(
         select(Message)
@@ -510,12 +541,27 @@ async def websocket_chat(
             if len(content) > 2000:
                 await websocket.send_text(json.dumps({"error": "Message too long"}))
                 continue
-            if image_url and not image_url.startswith(f"/api/media/chat/{room_id}/"):
+            if image_url and not image_url.startswith(f"/api/chat/rooms/{room_id}/images/"):
                 await websocket.send_text(json.dumps({"error": "Invalid image attachment"}))
                 continue
 
             async with get_session_local()() as db:
-                msg = Message(room_id=room_id, sender_id=user.id, content=content, image_url=image_url or None)
+                final_image_url = None
+                temp_upload_path = None
+                if image_url:
+                    upload_token = image_url.rsplit("/", 1)[-1]
+                    temp_upload_path = _resolve_chat_temp_upload_path(upload_token, user.id)
+                    if not temp_upload_path or not temp_upload_path.exists():
+                        await websocket.send_text(json.dumps({"error": "Image upload expired. Please upload it again."}))
+                        continue
+                    final_dir = _chat_private_dir(str(room_id))
+                    final_dir.mkdir(parents=True, exist_ok=True)
+                    final_filename = f"{user.id}-{uuid4().hex}{temp_upload_path.suffix}"
+                    final_path = final_dir / final_filename
+                    temp_upload_path.replace(final_path)
+                    final_image_url = f"/api/chat/rooms/{room_id}/images/{final_filename}"
+
+                msg = Message(room_id=room_id, sender_id=user.id, content=content, image_url=final_image_url)
                 db.add(msg)
                 await db.flush()
                 await db.refresh(msg, ["sender"])

@@ -15,6 +15,7 @@ from app.routers import auth, chat, collab, notifications, posts, search
 configure_logging()
 logger = get_logger(__name__)
 settings.media_path.mkdir(parents=True, exist_ok=True)
+settings.private_media_path.mkdir(parents=True, exist_ok=True)
 
 
 @asynccontextmanager
