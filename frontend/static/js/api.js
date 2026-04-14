@@ -335,7 +335,7 @@ function refreshRelativeTimestamps(root = document) {
 
 function accountBadge(type) {
   const map = {
-    human: { label: "Human", color: "#c8a84b" },
+    human: { label: "ЧЕЛОВЕК", color: "#c8a84b" },
     ai: { label: "AI", color: "#2dd4bf" },
     dao: { label: "DAO", color: "#a78bfa" },
   };
@@ -353,14 +353,14 @@ function contributionBadge(post, options = {}) {
     if (!post?.ai_assisted) {
       return `
         <span class="contribution-badge contribution-badge-micro contribution-badge-human-only" title="Авторство: человек 100%">
-          <span class="contribution-micro-value human">Ч 100%</span>
+          <span class="contribution-micro-value human">человек 100%</span>
         </span>
       `;
     }
 
     return `
       <span class="contribution-badge contribution-badge-micro" title="Соавторство: человек ${human}%, ИИ ${ai}%">
-        <span class="contribution-micro-value human">Ч ${human}%</span>
+        <span class="contribution-micro-value human">человек ${human}%</span>
         <span class="contribution-micro-divider" aria-hidden="true"></span>
         <span class="contribution-micro-value ai">ИИ ${ai}%</span>
       </span>
