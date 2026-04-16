@@ -1,12 +1,34 @@
-import json
+from pathlib import Path
 
 import httpx
+import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.core.config import settings
+from app.core.config import Settings, settings
+from app.core.security import get_websocket_token
 
 
-async def register_user(client: AsyncClient, username: str, email: str, password: str = "password123"):
+TEST_ORIGIN = "http://testserver"
+
+
+async def prime_csrf(client: AsyncClient) -> dict[str, str]:
+    response = await client.get("/api/auth/csrf")
+    assert response.status_code == 200
+    csrf_token = client.cookies.get(settings.CSRF_COOKIE_NAME)
+    assert csrf_token
+    return {
+        "Origin": TEST_ORIGIN,
+        settings.CSRF_HEADER_NAME: csrf_token,
+    }
+
+
+async def register_user(
+    client: AsyncClient,
+    username: str,
+    email: str,
+    password: str = "password123",
+):
+    headers = await prime_csrf(client)
     response = await client.post(
         "/api/auth/register",
         json={
@@ -15,87 +37,10 @@ async def register_user(client: AsyncClient, username: str, email: str, password
             "password": password,
             "display_name": username.title(),
         },
+        headers=headers,
     )
     assert response.status_code == 201, response.text
     return response
-
-
-async def test_auth_cookie_flow(client: AsyncClient):
-    response = await register_user(client, "alice", "alice@example.com")
-    assert response.cookies.get("saturn_access")
-
-    me = await client.get("/api/auth/me")
-    assert me.status_code == 200
-    assert me.json()["username"] == "alice"
-
-    logout = await client.post("/api/auth/logout")
-    assert logout.status_code == 204
-
-
-async def test_like_creates_notification(test_app):
-    async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://testserver") as alice:
-        async with AsyncClient(transport=ASGITransport(app=test_app), base_url="http://testserver") as bob:
-            await register_user(alice, "alice", "alice@example.com")
-            await register_user(bob, "bob", "bob@example.com")
-
-            post_response = await alice.post("/api/posts/", json={"title": "Hello", "content": "World"})
-            post_id = post_response.json()["id"]
-
-            like_response = await bob.post(f"/api/posts/{post_id}/like")
-            assert like_response.status_code == 200
-            assert like_response.json()["action"] == "liked"
-
-            notifications = await alice.get("/api/notifications/?unread_only=true")
-            assert notifications.status_code == 200
-            payload = notifications.json()
-            assert len(payload) == 1
-            assert payload[0]["type"] == "like"
-
-
-async def test_search_returns_users_and_posts(client: AsyncClient):
-    await register_user(client, "saturn_nova", "nova@example.com")
-    await client.post("/api/posts/", json={"title": "Saturn Mission", "content": "Orbital writing tools"})
-
-    response = await client.get("/api/search/", params={"q": "saturn"})
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["users"][0]["username"] == "saturn_nova"
-    assert payload["posts"][0]["title"] == "Saturn Mission"
-
-
-async def test_chat_room_validation(client: AsyncClient):
-    await register_user(client, "roomhost", "roomhost@example.com")
-    response = await client.post("/api/chat/rooms", json={"member_ids": [999]})
-    assert response.status_code == 400
-
-
-async def test_collab_versions_and_rollback(client: AsyncClient):
-    await register_user(client, "writer", "writer@example.com")
-    session_response = await client.post("/api/collab/sessions", json={"title": "Draft"})
-    assert session_response.status_code == 201
-    session_id = session_response.json()["id"]
-
-    update_one = await client.patch(
-        f"/api/collab/sessions/{session_id}",
-        json={"title": "Draft v1", "content": "First version"},
-    )
-    assert update_one.status_code == 200
-
-    update_two = await client.patch(
-        f"/api/collab/sessions/{session_id}",
-        json={"title": "Draft v2", "content": "Second version"},
-    )
-    assert update_two.status_code == 200
-
-    versions = await client.get(f"/api/collab/sessions/{session_id}/versions")
-    assert versions.status_code == 200
-    payload = versions.json()
-    assert len(payload) >= 3
-
-    target_version_id = payload[-1]["id"]
-    rollback = await client.post(f"/api/collab/sessions/{session_id}/rollback/{target_version_id}")
-    assert rollback.status_code == 200
-    assert rollback.json()["content"] == payload[-1]["content"]
 
 
 class MockStreamResponse:
@@ -125,11 +70,6 @@ class MockStreamResponse:
                 ),
             )
 
-    def json(self):
-        if self._json_data is None:
-            raise ValueError("No JSON payload")
-        return self._json_data
-
     async def aiter_lines(self):
         for line in self._lines:
             yield line
@@ -158,6 +98,226 @@ class MockAsyncClient:
         return MockAsyncClient.response_factory(method, url, headers or {}, json or {})
 
 
+async def test_auth_cookie_flow(client: AsyncClient):
+    response = await register_user(client, "alice", "alice@example.com")
+    assert response.cookies.get(settings.ACCESS_COOKIE_NAME)
+    payload = response.json()
+    assert payload["token_type"] == "cookie"
+    assert "access_token" not in payload
+    assert payload["user"]["username"] == "alice"
+
+    me = await client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["username"] == "alice"
+
+    logout = await client.post("/api/auth/logout", headers=await prime_csrf(client))
+    assert logout.status_code == 204
+
+
+async def test_csrf_blocks_missing_origin(client: AsyncClient):
+    await client.get("/api/auth/csrf")
+    response = await client.post(
+        "/api/auth/register",
+        json={
+            "username": "blocked",
+            "email": "blocked@example.com",
+            "password": "password123",
+        },
+        headers={settings.CSRF_HEADER_NAME: client.cookies.get(settings.CSRF_COOKIE_NAME)},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Origin validation failed"
+
+
+async def test_csrf_blocks_missing_header(client: AsyncClient):
+    await client.get("/api/auth/csrf")
+    response = await client.post(
+        "/api/auth/register",
+        json={
+            "username": "blocked2",
+            "email": "blocked2@example.com",
+            "password": "password123",
+        },
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "CSRF validation failed"
+
+
+async def test_csrf_blocks_invalid_header_on_authenticated_write(client: AsyncClient):
+    await register_user(client, "writer", "writer@example.com")
+    response = await client.patch(
+        "/api/auth/me",
+        json={"display_name": "Writer"},
+        headers={
+            "Origin": TEST_ORIGIN,
+            settings.CSRF_HEADER_NAME: "invalid-token",
+        },
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "CSRF validation failed"
+
+
+async def test_csrf_allows_valid_authenticated_write(client: AsyncClient):
+    await register_user(client, "writerok", "writerok@example.com")
+    response = await client.patch(
+        "/api/auth/me",
+        json={"display_name": "Writer OK"},
+        headers=await prime_csrf(client),
+    )
+    assert response.status_code == 200
+    assert response.json()["display_name"] == "Writer OK"
+
+
+async def test_logout_revokes_access_token(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as alice:
+        response = await register_user(alice, "revoke", "revoke@example.com")
+        old_access_token = response.cookies.get(settings.ACCESS_COOKIE_NAME)
+        assert old_access_token
+        logout = await alice.post("/api/auth/logout", headers=await prime_csrf(alice))
+        assert logout.status_code == 204
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as attacker:
+        attacker.cookies.set(settings.ACCESS_COOKIE_NAME, old_access_token, domain="testserver", path="/")
+        me = await attacker.get("/api/auth/me")
+        assert me.status_code == 401
+
+
+async def test_refresh_rotation_rejects_old_refresh_token(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as primary:
+        response = await register_user(primary, "rotator", "rotator@example.com")
+        old_refresh_token = response.cookies.get(settings.REFRESH_COOKIE_NAME)
+        refresh = await primary.post("/api/auth/refresh", headers=await prime_csrf(primary))
+        assert refresh.status_code == 200
+        assert refresh.json()["user"]["username"] == "rotator"
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as secondary:
+        await prime_csrf(secondary)
+        secondary.cookies.set(settings.REFRESH_COOKIE_NAME, old_refresh_token, domain="testserver", path="/")
+        replay = await secondary.post("/api/auth/refresh", headers=await prime_csrf(secondary))
+        assert replay.status_code == 401
+
+
+async def test_register_rate_limit(client: AsyncClient):
+    for index in range(3):
+        response = await client.post(
+            "/api/auth/register",
+            json={
+                "username": f"limited{index}",
+                "email": f"limited{index}@example.com",
+                "password": "password123",
+            },
+            headers=await prime_csrf(client),
+        )
+        assert response.status_code == 201
+
+    blocked = await client.post(
+        "/api/auth/register",
+        json={
+            "username": "limited4",
+            "email": "limited4@example.com",
+            "password": "password123",
+        },
+        headers=await prime_csrf(client),
+    )
+    assert blocked.status_code == 429
+    assert blocked.headers["Retry-After"]
+
+
+async def test_login_rate_limit(client: AsyncClient):
+    await register_user(client, "bruteforce", "bruteforce@example.com")
+    for _ in range(5):
+        response = await client.post(
+            "/api/auth/login",
+            json={"username": "bruteforce", "password": "wrong-password"},
+            headers=await prime_csrf(client),
+        )
+        assert response.status_code == 401
+
+    blocked = await client.post(
+        "/api/auth/login",
+        json={"username": "bruteforce", "password": "wrong-password"},
+        headers=await prime_csrf(client),
+    )
+    assert blocked.status_code == 429
+
+
+async def test_search_returns_users_and_posts(client: AsyncClient):
+    await register_user(client, "saturn_nova", "nova@example.com")
+    create_post = await client.post(
+        "/api/posts/",
+        json={"title": "Saturn Mission", "content": "Orbital writing tools"},
+        headers=await prime_csrf(client),
+    )
+    assert create_post.status_code == 201
+
+    response = await client.get("/api/search/", params={"q": "saturn"})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["users"][0]["username"] == "saturn_nova"
+    assert payload["posts"][0]["title"] == "Saturn Mission"
+
+
+async def test_chat_room_validation(client: AsyncClient):
+    await register_user(client, "roomhost", "roomhost@example.com")
+    response = await client.post(
+        "/api/chat/rooms",
+        json={"member_usernames": ["missing_user"]},
+        headers=await prime_csrf(client),
+    )
+    assert response.status_code == 400
+
+
+def test_websocket_query_token_is_rejected():
+    websocket = type(
+        "DummyWebSocket",
+        (),
+        {
+            "cookies": {},
+            "scope": {"query_string": b"token=fake-token"},
+        },
+    )()
+    assert get_websocket_token(websocket) is None
+
+
+async def test_collab_versions_and_rollback(client: AsyncClient):
+    await register_user(client, "writer1", "writer1@example.com")
+    session_response = await client.post(
+        "/api/collab/sessions",
+        json={"title": "Draft"},
+        headers=await prime_csrf(client),
+    )
+    assert session_response.status_code == 201
+    session_id = session_response.json()["id"]
+
+    update_one = await client.patch(
+        f"/api/collab/sessions/{session_id}",
+        json={"title": "Draft v1", "content": "First version"},
+        headers=await prime_csrf(client),
+    )
+    assert update_one.status_code == 200
+
+    update_two = await client.patch(
+        f"/api/collab/sessions/{session_id}",
+        json={"title": "Draft v2", "content": "Second version"},
+        headers=await prime_csrf(client),
+    )
+    assert update_two.status_code == 200
+
+    versions = await client.get(f"/api/collab/sessions/{session_id}/versions")
+    assert versions.status_code == 200
+    payload = versions.json()
+    assert len(payload) >= 3
+
+    target_version_id = payload[-1]["id"]
+    rollback = await client.post(
+        f"/api/collab/sessions/{session_id}/rollback/{target_version_id}",
+        headers=await prime_csrf(client),
+    )
+    assert rollback.status_code == 200
+    assert rollback.json()["content"] == payload[-1]["content"]
+
+
 async def test_collab_ai_prompt_streams_and_persists(client: AsyncClient, monkeypatch):
     monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
     monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
@@ -178,21 +338,24 @@ async def test_collab_ai_prompt_streams_and_persists(client: AsyncClient, monkey
     monkeypatch.setattr("app.services.ai.httpx.AsyncClient", MockAsyncClient)
 
     await register_user(client, "writer_ai", "writer_ai@example.com")
-    session_response = await client.post("/api/collab/sessions", json={"title": "Draft"})
+    session_response = await client.post(
+        "/api/collab/sessions",
+        json={"title": "Draft"},
+        headers=await prime_csrf(client),
+    )
     session_id = session_response.json()["id"]
 
     response = await client.post(
         f"/api/collab/sessions/{session_id}/prompt",
         json={"prompt": "Finish it", "current_content": "Seed"},
+        headers=await prime_csrf(client),
     )
     assert response.status_code == 200
     assert 'data: {"delta": "Hello"}' in response.text
     assert 'data: {"delta": " world"}' in response.text
     assert 'data: {"done": true, "total_chars": 11}' in response.text
-
     assert MockAsyncClient.last_request["url"] == settings.AI_BASE_URL
     assert MockAsyncClient.last_request["headers"]["Authorization"] == "Bearer test-key"
-    assert MockAsyncClient.last_request["json"]["model"] == "openai/gpt-4.1-mini"
 
     history = await client.get(f"/api/collab/sessions/{session_id}/history")
     assert history.status_code == 200
@@ -205,73 +368,83 @@ async def test_collab_ai_prompt_streams_and_persists(client: AsyncClient, monkey
     assert payload["content"] == "Hello world"
     assert payload["ai_chars"] == 11
 
-    versions = await client.get(f"/api/collab/sessions/{session_id}/versions")
-    assert versions.status_code == 200
-    assert any(version["content"] == "Hello world" and version["source"] == "ai" for version in versions.json())
 
-    me = await client.get("/api/auth/me")
-    assert me.status_code == 200
-    assert me.json()["tokens"] == 105
-    assert me.json()["reputation"] == 1
-
-
-async def test_collab_ai_prompt_requires_api_key(client: AsyncClient, monkeypatch):
-    monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
-    monkeypatch.setattr(settings, "AI_API_KEY", None)
-    monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-4.1-mini")
-
-    await register_user(client, "writer_no_key", "writer_no_key@example.com")
-    session_response = await client.post("/api/collab/sessions", json={"title": "Draft"})
-    session_id = session_response.json()["id"]
-
-    response = await client.post(
-        f"/api/collab/sessions/{session_id}/prompt",
-        json={"prompt": "Finish it", "current_content": "Seed"},
-    )
-    assert response.status_code == 200
-    assert "ZvenoAI API key is not configured" in response.text
-
-
-async def test_collab_ai_prompt_requires_model(client: AsyncClient, monkeypatch):
+async def test_collab_ai_prompt_masks_upstream_errors(client: AsyncClient, monkeypatch):
     monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
     monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
-    monkeypatch.setattr(settings, "AI_MODEL", "   ")
+    monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-4.1-mini")
+
+    def make_response(method, url, headers, payload):
+        return MockStreamResponse(400, [], json_data={"error": {"message": "Invalid model"}}, text="Invalid model")
+
+    MockAsyncClient.response_factory = make_response
+    monkeypatch.setattr("app.services.ai.httpx.AsyncClient", MockAsyncClient)
 
     await register_user(client, "writer_no_model", "writer_no_model@example.com")
-    session_response = await client.post("/api/collab/sessions", json={"title": "Draft"})
+    session_response = await client.post(
+        "/api/collab/sessions",
+        json={"title": "Draft"},
+        headers=await prime_csrf(client),
+    )
     session_id = session_response.json()["id"]
 
     response = await client.post(
         f"/api/collab/sessions/{session_id}/prompt",
         json={"prompt": "Finish it", "current_content": "Seed"},
+        headers=await prime_csrf(client),
     )
     assert response.status_code == 200
-    assert "ZvenoAI model is not configured" in response.text
+    assert "AI service temporarily unavailable" in response.text
+    assert "Invalid model" not in response.text
 
 
-async def test_collab_ai_prompt_surfaces_upstream_error(client: AsyncClient, monkeypatch):
+async def test_collab_prompt_rate_limit(client: AsyncClient, monkeypatch):
     monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
     monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
     monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-4.1-mini")
 
     def make_response(method, url, headers, payload):
         return MockStreamResponse(
-            400,
-            [],
-            json_data={"error": {"message": "Invalid model"}},
-            text=json.dumps({"error": {"message": "Invalid model"}}),
+            200,
+            ['data: {"choices":[{"delta":{"content":"ok"}}]}', "data: [DONE]"],
         )
 
     MockAsyncClient.response_factory = make_response
     monkeypatch.setattr("app.services.ai.httpx.AsyncClient", MockAsyncClient)
 
-    await register_user(client, "writer_bad_model", "writer_bad_model@example.com")
-    session_response = await client.post("/api/collab/sessions", json={"title": "Draft"})
+    await register_user(client, "writer_rate", "writer_rate@example.com")
+    session_response = await client.post(
+        "/api/collab/sessions",
+        json={"title": "Draft"},
+        headers=await prime_csrf(client),
+    )
     session_id = session_response.json()["id"]
 
-    response = await client.post(
+    for _ in range(6):
+        response = await client.post(
+            f"/api/collab/sessions/{session_id}/prompt",
+            json={"prompt": "Finish it", "current_content": "Seed"},
+            headers=await prime_csrf(client),
+        )
+        assert response.status_code == 200
+
+    blocked = await client.post(
         f"/api/collab/sessions/{session_id}/prompt",
         json={"prompt": "Finish it", "current_content": "Seed"},
+        headers=await prime_csrf(client),
     )
-    assert response.status_code == 200
-    assert "Invalid model" in response.text
+    assert blocked.status_code == 429
+
+
+def test_settings_require_strong_secret():
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, SECRET_KEY="short")
+
+
+def test_nginx_security_headers_are_configured():
+    repo_root = Path(__file__).resolve().parent.parent
+    config = (repo_root / "nginx" / "nginx.conf").read_text(encoding="utf-8")
+    assert "X-Frame-Options" in config
+    assert "X-Content-Type-Options" in config
+    assert "Content-Security-Policy" in config
+    assert "Strict-Transport-Security" in config

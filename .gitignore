@@ -3,6 +3,7 @@
 !.env.example
 
 .venv/
+.venv*/
 .pycache/
 __pycache__/
 *.py[cod]
@@ -14,6 +15,10 @@ __pycache__/
 *.log
 *.pid
 *.sql
+*.pem
+*.key
+**/id_rsa*
 
 backend/media/*
 !backend/media/.gitkeep
+secrets/

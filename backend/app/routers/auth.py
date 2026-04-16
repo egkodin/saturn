@@ -1,29 +1,37 @@
+from __future__ import annotations
+
 from pathlib import Path
+from typing import Optional, Union
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, Cookie, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Cookie, Depends, File, HTTPException, Request, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.security import (
     apply_auth_cookies,
     clear_auth_cookies,
     create_access_token,
     create_refresh_token,
     decode_token,
+    ensure_csrf_cookie,
     get_current_user,
     get_optional_current_user,
+    get_refresh_family_id,
+    get_token_jti,
     hash_password,
+    issue_csrf_token,
+    token_ttl_seconds,
     verify_password,
 )
 from app.db.database import get_db
 from app.models.post import Post
 from app.models.user import User
 from app.schemas.auth import (
-    RefreshRequest,
-    TokenResponse,
+    AuthSessionResponse,
     UserLogin,
     UserProfile,
     UserPublic,
@@ -31,8 +39,12 @@ from app.schemas.auth import (
     UserUpdate,
 )
 from app.schemas.post import PostOut
+from app.services.rate_limit import apply_rate_limit_headers, enforce_rate_limit, get_client_ip
+from app.services.security_state import SecurityStateUnavailable
+
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = get_logger("app.security")
 ALLOWED_AVATAR_TYPES = {
     "image/jpeg": ".jpg",
     "image/png": ".png",
@@ -52,14 +64,7 @@ async def _count_posts(db: AsyncSession, user_id: int) -> int:
     )
 
 
-def _issue_tokens(response: Response, user: User) -> TokenResponse:
-    access = create_access_token({"sub": str(user.id)})
-    refresh = create_refresh_token({"sub": str(user.id)})
-    apply_auth_cookies(response, access, refresh)
-    return TokenResponse(access_token=access, refresh_token=refresh)
-
-
-async def _user_public(db: AsyncSession, user: User, *, is_me: bool = False) -> UserPublic | UserProfile:
+async def _user_public(db: AsyncSession, user: User, *, is_me: bool = False) -> Union[UserPublic, UserProfile]:
     payload = UserProfile.model_validate(user, from_attributes=True) if is_me else UserPublic.model_validate(
         user,
         from_attributes=True,
@@ -70,7 +75,48 @@ async def _user_public(db: AsyncSession, user: User, *, is_me: bool = False) -> 
     return payload
 
 
-async def _post_with_flags(db: AsyncSession, post: Post, viewer: User | None = None) -> PostOut:
+async def _issue_session(response: Response, request: Request, db: AsyncSession, user: User) -> AuthSessionResponse:
+    access_token, access_claims = create_access_token(user.id)
+    refresh_token, refresh_claims = create_refresh_token(user.id)
+    csrf_token = issue_csrf_token()
+    apply_auth_cookies(response, access_token, refresh_token, csrf_token)
+    try:
+        await request.app.state.security_state.set_refresh_family_current(
+            get_refresh_family_id(refresh_claims),
+            get_token_jti(refresh_claims),
+            token_ttl_seconds(refresh_claims),
+        )
+    except SecurityStateUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
+    return AuthSessionResponse(user=await _user_public(db, user), token_type="cookie")
+
+
+async def _revoke_cookie_token_if_present(
+    request: Request,
+    token: Optional[str],
+    *,
+    expected_type: str,
+) -> None:
+    if not token:
+        return
+    try:
+        payload = decode_token(token)
+        if payload.get("type") != expected_type:
+            return
+        security_state = request.app.state.security_state
+        if expected_type == "access":
+            await security_state.revoke_access_token(get_token_jti(payload), token_ttl_seconds(payload))
+            return
+        family_id = get_refresh_family_id(payload)
+        await security_state.revoke_refresh_token(get_token_jti(payload), token_ttl_seconds(payload))
+        await security_state.revoke_refresh_family(family_id, token_ttl_seconds(payload))
+    except HTTPException:
+        return
+    except SecurityStateUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
+
+
+async def _post_with_flags(db: AsyncSession, post: Post, viewer: Optional[User] = None) -> PostOut:
     payload = PostOut.model_validate(post, from_attributes=True)
     payload.comments_count = len(post.comments)
     if viewer:
@@ -78,7 +124,7 @@ async def _post_with_flags(db: AsyncSession, post: Post, viewer: User | None = N
     return payload
 
 
-def _resolve_old_avatar_path(avatar_url: str | None) -> Path | None:
+def _resolve_old_avatar_path(avatar_url: Optional[str]) -> Optional[Path]:
     if not avatar_url or not avatar_url.startswith("/api/media/"):
         return None
     relative_path = avatar_url.removeprefix("/api/media/").lstrip("/")
@@ -89,8 +135,40 @@ def _resolve_old_avatar_path(avatar_url: str | None) -> Path | None:
     return None
 
 
-@router.post("/register", response_model=TokenResponse, status_code=201)
-async def register(data: UserRegister, response: Response, db: AsyncSession = Depends(get_db)):
+@router.get("/csrf")
+async def get_csrf_token(response: Response):
+    ensure_csrf_cookie(response, issue_csrf_token())
+    return {"status": "ok"}
+
+
+@router.post("/register", response_model=AuthSessionResponse, status_code=201)
+async def register(
+    data: UserRegister,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    client_ip = get_client_ip(request)
+    apply_rate_limit_headers(
+        response,
+        await enforce_rate_limit(
+            request,
+            scope="auth:register:ip",
+            key=client_ip,
+            limit=3,
+            window_seconds=15 * 60,
+            fail_closed=True,
+        ),
+    )
+    await enforce_rate_limit(
+        request,
+        scope="auth:register:ip:daily",
+        key=client_ip,
+        limit=10,
+        window_seconds=24 * 60 * 60,
+        fail_closed=True,
+    )
+
     existing = await db.execute(
         select(User).where((User.email == data.email) | (User.username == data.username))
     )
@@ -106,47 +184,140 @@ async def register(data: UserRegister, response: Response, db: AsyncSession = De
     db.add(user)
     await db.flush()
     await db.refresh(user)
-    return _issue_tokens(response, user)
+    return await _issue_session(response, request, db, user)
 
 
-@router.post("/login", response_model=TokenResponse)
-async def login(data: UserLogin, response: Response, db: AsyncSession = Depends(get_db)):
+@router.post("/login", response_model=AuthSessionResponse)
+async def login(
+    data: UserLogin,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    client_ip = get_client_ip(request)
+    apply_rate_limit_headers(
+        response,
+        await enforce_rate_limit(
+            request,
+            scope="auth:login:ip",
+            key=client_ip,
+            limit=5,
+            window_seconds=60,
+            fail_closed=True,
+        ),
+    )
+    await enforce_rate_limit(
+        request,
+        scope="auth:login:username",
+        key=f"{client_ip}:{data.username}",
+        limit=20,
+        window_seconds=60 * 60,
+        fail_closed=True,
+    )
+
     result = await db.execute(select(User).where(User.username == data.username))
     user = result.scalar_one_or_none()
     if not user or not verify_password(data.password, user.hashed_password):
+        logger.warning("Login failure username=%s ip=%s", data.username, client_ip)
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if not user.is_active:
+        logger.warning("Login blocked for inactive user username=%s ip=%s", data.username, client_ip)
         raise HTTPException(status_code=403, detail="Account deactivated")
-    return _issue_tokens(response, user)
+    return await _issue_session(response, request, db, user)
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh", response_model=AuthSessionResponse)
 async def refresh(
     response: Response,
-    data: RefreshRequest | None = Body(default=None),
-    refresh_cookie: str | None = Cookie(default=None, alias=settings.REFRESH_COOKIE_NAME),
+    request: Request,
+    refresh_cookie: Optional[str] = Cookie(default=None, alias=settings.REFRESH_COOKIE_NAME),
     db: AsyncSession = Depends(get_db),
 ):
-    refresh_token = data.refresh_token if data and data.refresh_token else refresh_cookie
-    if not refresh_token:
+    client_ip = get_client_ip(request)
+    family_hint = "unknown"
+    if refresh_cookie:
+        try:
+            payload_hint = decode_token(refresh_cookie)
+            if payload_hint.get("type") == "refresh":
+                family_hint = get_refresh_family_id(payload_hint)
+        except HTTPException:
+            family_hint = "invalid"
+    apply_rate_limit_headers(
+        response,
+        await enforce_rate_limit(
+            request,
+            scope="auth:refresh",
+            key=f"{client_ip}:{family_hint}",
+            limit=12,
+            window_seconds=5 * 60,
+            fail_closed=True,
+        ),
+    )
+
+    if not refresh_cookie:
         raise HTTPException(status_code=401, detail="Refresh token missing")
 
-    payload = decode_token(refresh_token)
+    payload = decode_token(refresh_cookie)
     if payload.get("type") != "refresh":
         raise HTTPException(status_code=400, detail="Invalid token type")
+
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    refresh_jti = get_token_jti(payload)
+    refresh_family_id = get_refresh_family_id(payload)
+    security_state = request.app.state.security_state
+    try:
+        if await security_state.is_refresh_family_revoked(refresh_family_id):
+            logger.warning("Refresh reuse blocked for revoked family=%s", refresh_family_id)
+            raise HTTPException(status_code=401, detail="Refresh token expired")
+        if await security_state.is_refresh_token_revoked(refresh_jti):
+            logger.warning("Refresh reuse detected jti=%s family=%s", refresh_jti, refresh_family_id)
+            await security_state.revoke_refresh_family(refresh_family_id, token_ttl_seconds(payload))
+            raise HTTPException(status_code=401, detail="Refresh token expired")
+        current_family_jti = await security_state.get_refresh_family_current(refresh_family_id)
+        if current_family_jti != refresh_jti:
+            logger.warning("Refresh family mismatch family=%s presented=%s current=%s", refresh_family_id, refresh_jti, current_family_jti)
+            await security_state.revoke_refresh_family(refresh_family_id, token_ttl_seconds(payload))
+            await security_state.revoke_refresh_token(refresh_jti, token_ttl_seconds(payload))
+            raise HTTPException(status_code=401, detail="Refresh token expired")
+        await security_state.revoke_refresh_token(refresh_jti, token_ttl_seconds(payload))
+    except SecurityStateUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
 
     result = await db.execute(select(User).where(User.id == int(user_id)))
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=404, detail="User not found")
-    return _issue_tokens(response, user)
+
+    access_token, _access_claims = create_access_token(user.id)
+    next_refresh_token, next_refresh_claims = create_refresh_token(
+        user.id,
+        family_id=refresh_family_id,
+    )
+    csrf_token = issue_csrf_token()
+    apply_auth_cookies(response, access_token, next_refresh_token, csrf_token)
+    try:
+        await security_state.set_refresh_family_current(
+            refresh_family_id,
+            get_token_jti(next_refresh_claims),
+            token_ttl_seconds(next_refresh_claims),
+        )
+    except SecurityStateUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
+    return AuthSessionResponse(user=await _user_public(db, user), token_type="cookie")
 
 
 @router.post("/logout", status_code=204)
-async def logout(response: Response):
+async def logout(
+    response: Response,
+    request: Request,
+    access_cookie: Optional[str] = Cookie(default=None, alias=settings.ACCESS_COOKIE_NAME),
+    refresh_cookie: Optional[str] = Cookie(default=None, alias=settings.REFRESH_COOKIE_NAME),
+):
+    await _revoke_cookie_token_if_present(request, access_cookie, expected_type="access")
+    await _revoke_cookie_token_if_present(request, refresh_cookie, expected_type="refresh")
     clear_auth_cookies(response)
 
 
@@ -175,10 +346,23 @@ async def update_me(
 
 @router.post("/me/avatar", response_model=UserPublic)
 async def upload_my_avatar(
+    request: Request,
+    response: Response,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    apply_rate_limit_headers(
+        response,
+        await enforce_rate_limit(
+            request,
+            scope="upload:avatar",
+            key=str(current_user.id),
+            limit=20,
+            window_seconds=10 * 60,
+            fail_closed=False,
+        ),
+    )
     if file.content_type not in ALLOWED_AVATAR_TYPES:
         raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG и WEBP")
 
@@ -212,7 +396,7 @@ async def upload_my_avatar(
 async def get_user_profile(
     username: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User | None = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     result = await db.execute(select(User).where(User.username == username.lower()))
     user = result.scalar_one_or_none()
@@ -225,7 +409,7 @@ async def get_user_profile(
 async def get_user_posts(
     username: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User | None = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     user_result = await db.execute(select(User).where(User.username == username.lower()))
     user = user_result.scalar_one_or_none()

@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +18,7 @@ from app.schemas.search import SearchResponse
 router = APIRouter(prefix="/search", tags=["search"])
 
 
-def _serialize_post(post: Post, viewer: User | None) -> PostOut:
+def _serialize_post(post: Post, viewer: Optional[User]) -> PostOut:
     payload = PostOut.model_validate(post, from_attributes=True)
     payload.comments_count = len(post.comments)
     if viewer:
@@ -27,7 +31,7 @@ async def search_everything(
     q: str = Query(..., min_length=1, max_length=80),
     limit: int = Query(5, ge=1, le=20),
     db: AsyncSession = Depends(get_db),
-    current_user: User | None = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     term = f"%{q.strip()}%"
     users_result = await db.execute(

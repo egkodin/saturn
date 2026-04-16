@@ -1,16 +1,19 @@
+from __future__ import annotations
+
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Dict, Optional, Set
 from uuid import uuid4
-from typing import Dict, Set
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.security import (
     get_current_user,
     get_current_user_ws,
@@ -23,8 +26,10 @@ from app.models.user import User
 from app.schemas.auth import UserPublic
 from app.schemas.chat import MessageOut, RoomCreate, RoomMembersAdd, RoomOut, RoomUpdate
 from app.services.notifications import create_notification
+from app.services.rate_limit import apply_rate_limit_headers, enforce_rate_limit
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+security_logger = get_logger("app.security")
 
 ALLOWED_CHAT_IMAGE_TYPES = {
     "image/jpeg": ".jpg",
@@ -61,7 +66,7 @@ def _serialize_message(message: Message) -> dict:
     }
 
 
-def _resolve_chat_image_path(image_url: str | None, room_id: int):
+def _resolve_chat_image_path(image_url: Optional[str], room_id: int):
     if not image_url or not image_url.startswith(f"/api/chat/rooms/{room_id}/images/"):
         return None
     filename = image_url.rsplit("/", 1)[-1]
@@ -76,7 +81,7 @@ def _chat_private_dir(*parts: str) -> Path:
     return settings.private_media_path.joinpath("chat", *parts)
 
 
-def _resolve_chat_temp_upload_path(upload_token: str, user_id: int) -> Path | None:
+def _resolve_chat_temp_upload_path(upload_token: str, user_id: int) -> Optional[Path]:
     safe_token = upload_token.strip()
     if not safe_token or "/" in safe_token or "\\" in safe_token or ".." in safe_token:
         return None
@@ -399,10 +404,23 @@ async def get_messages(
 @router.post("/rooms/{room_id}/images")
 async def upload_chat_image(
     room_id: int,
+    request: Request,
+    response: Response,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    apply_rate_limit_headers(
+        response,
+        await enforce_rate_limit(
+            request,
+            scope="upload:chat-image",
+            key=str(current_user.id),
+            limit=20,
+            window_seconds=10 * 60,
+            fail_closed=False,
+        ),
+    )
     await _require_room_membership(db, room_id, current_user.id)
 
     if file.content_type not in ALLOWED_CHAT_IMAGE_TYPES:
@@ -499,16 +517,18 @@ async def delete_message(
 async def websocket_chat(
     websocket: WebSocket,
     room_id: int,
-    token: str | None = Query(default=None),
 ):
-    async with get_session_local()() as db:
-        ws_token = get_websocket_token(websocket, token)
+    session_factory = getattr(websocket.app.state, "session_local", get_session_local())
+    async with session_factory() as db:
+        ws_token = get_websocket_token(websocket)
         if not ws_token:
+            security_logger.warning("WebSocket auth missing for room=%s client=%s", room_id, websocket.client)
             await websocket.close(code=4001)
             return
 
-        user = await get_current_user_ws(ws_token, db)
+        user = await get_current_user_ws(ws_token, db, websocket.app.state.security_state)
         if not user:
+            security_logger.warning("WebSocket auth failed for room=%s client=%s", room_id, websocket.client)
             await websocket.close(code=4001)
             return
 
@@ -519,6 +539,7 @@ async def websocket_chat(
             )
         )
         if not member.scalar_one_or_none():
+            security_logger.warning("WebSocket membership denied room=%s user_id=%s", room_id, user.id)
             await websocket.close(code=4003)
             return
 
@@ -545,7 +566,7 @@ async def websocket_chat(
                 await websocket.send_text(json.dumps({"error": "Invalid image attachment"}))
                 continue
 
-            async with get_session_local()() as db:
+            async with session_factory() as db:
                 final_image_url = None
                 temp_upload_path = None
                 if image_url:

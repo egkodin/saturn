@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Optional
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.notification import Notification, NotificationType
@@ -10,7 +14,7 @@ async def create_notification(
     type: NotificationType,
     title: str,
     body: str,
-    link: str | None = None,
+    link: Optional[str] = None,
 ) -> None:
     db.add(
         Notification(

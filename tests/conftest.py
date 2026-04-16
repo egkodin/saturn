@@ -1,12 +1,20 @@
+import os
 from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+
+os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("SECRET_KEY", "test-secret-key-should-be-long-and-random-12345")
+os.environ.setdefault("FRONTEND_URL", "http://testserver")
+
 from app.db.database import Base, get_db
 from app.main import app
 from app.models import collab, message, notification, post, user  # noqa: F401
+from app.services.security_state import MemorySecurityState
+
 
 @pytest.fixture
 async def test_app(tmp_path: Path):
@@ -27,10 +35,23 @@ async def test_app(tmp_path: Path):
                 raise
 
     app.dependency_overrides[get_db] = override_get_db
+    original_security_state = getattr(app.state, "security_state", None)
+    original_session_local = getattr(app.state, "session_local", None)
+    app.state.security_state = MemorySecurityState()
+    app.state.session_local = session_local
     try:
         yield app
     finally:
         app.dependency_overrides.clear()
+        await app.state.security_state.close()
+        if original_security_state is not None:
+            app.state.security_state = original_security_state
+        else:
+            delattr(app.state, "security_state")
+        if original_session_local is not None:
+            app.state.session_local = original_session_local
+        else:
+            delattr(app.state, "session_local")
         await engine.dispose()
 
 

@@ -1,7 +1,7 @@
 import json
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,9 +27,11 @@ from app.schemas.chat import (
 )
 from app.services.ai import stream_ai_text
 from app.services.collab import estimate_inserted_chars, save_session_version
+from app.services.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/collab", tags=["collab"])
 logger = get_logger(__name__)
+security_logger = get_logger("app.security")
 
 SYSTEM_PROMPT = """You are a collaborative AI writing partner in Saturn.
 
@@ -233,9 +235,35 @@ async def rollback_session(
 async def ai_prompt(
     session_id: int,
     data: CollabPrompt,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await enforce_rate_limit(
+        request,
+        scope="collab:prompt:minute",
+        key=str(current_user.id),
+        limit=6,
+        window_seconds=60,
+        fail_closed=True,
+    )
+    await enforce_rate_limit(
+        request,
+        scope="collab:prompt:ten-minutes",
+        key=str(current_user.id),
+        limit=30,
+        window_seconds=10 * 60,
+        fail_closed=True,
+    )
+    await enforce_rate_limit(
+        request,
+        scope="collab:prompt:daily",
+        key=str(current_user.id),
+        limit=120,
+        window_seconds=24 * 60 * 60,
+        fail_closed=True,
+    )
+
     result = await db.execute(
         select(CollabSession).where(
             CollabSession.id == session_id,
@@ -269,7 +297,8 @@ async def ai_prompt(
                 full_response += text_delta
                 yield f"data: {json.dumps({'delta': text_delta})}\n\n"
 
-            async with get_session_local()() as save_db:
+            session_factory = getattr(request.app.state, "session_local", get_session_local())
+            async with session_factory() as save_db:
                 ai_msg = CollabMessage(session_id=session_id, role="assistant", content=full_response)
                 save_db.add(ai_msg)
 
@@ -300,7 +329,13 @@ async def ai_prompt(
             yield f"data: {json.dumps({'done': True, 'total_chars': len(full_response)})}\n\n"
         except (HTTPException, httpx.HTTPError, RuntimeError) as exc:
             logger.warning("AI stream failed for session %s: %s", session_id, exc)
-            yield f"data: {json.dumps({'error': str(exc)})}\n\n"
+            security_logger.warning(
+                "AI stream failure session=%s user_id=%s",
+                session_id,
+                current_user.id,
+                exc_info=True,
+            )
+            yield f"data: {json.dumps({'error': 'AI service temporarily unavailable'})}\n\n"
 
     return StreamingResponse(
         stream_response(),

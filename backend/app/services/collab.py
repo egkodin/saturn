@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from difflib import SequenceMatcher
+from typing import Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +18,7 @@ def estimate_inserted_chars(previous: str, current: str) -> int:
     return inserted
 
 
-def summarize_version(source: str, title: str | None, content: str) -> str:
+def summarize_version(source: str, title: Optional[str], content: str) -> str:
     title_part = (title or "Без названия").strip()
     preview = " ".join((content or "").split())[:72].strip()
     if not preview:
@@ -28,7 +31,7 @@ async def save_session_version(
     session: CollabSession,
     *,
     source: str,
-    title: str | None,
+    title: Optional[str],
     content: str,
 ) -> None:
     db.add(

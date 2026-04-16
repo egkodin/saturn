@@ -3,6 +3,9 @@ const API = (() => {
   const LEGACY_ACCESS_TOKEN_KEY = "saturn_token";
   const LEGACY_REFRESH_TOKEN_KEY = "saturn_refresh";
   const USER_CACHE_KEY = "saturn_user";
+  const CSRF_COOKIE_NAME = "saturn_csrf";
+  const CSRF_HEADER_NAME = "X-CSRF-Token";
+  let csrfRequestInFlight = null;
 
   function clearLegacyTokens() {
     localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
@@ -34,6 +37,34 @@ const API = (() => {
     localStorage.removeItem(USER_CACHE_KEY);
   }
 
+  function getCookie(name) {
+    const value = `; ${document.cookie}`;
+    const parts = value.split(`; ${name}=`);
+    if (parts.length !== 2) return null;
+    return decodeURIComponent(parts.pop().split(";").shift());
+  }
+
+  function methodFor(opts = {}) {
+    return String(opts.method || "GET").toUpperCase();
+  }
+
+  function isUnsafeMethod(method) {
+    return !["GET", "HEAD", "OPTIONS"].includes(method);
+  }
+
+  async function ensureCsrfCookie() {
+    if (getCookie(CSRF_COOKIE_NAME)) return;
+    if (!csrfRequestInFlight) {
+      csrfRequestInFlight = fetch(BASE + "/auth/csrf", {
+        method: "GET",
+        credentials: "same-origin",
+      }).finally(() => {
+        csrfRequestInFlight = null;
+      });
+    }
+    await csrfRequestInFlight;
+  }
+
   async function parseResponse(res) {
     if (res.status === 204) return null;
     const text = await res.text();
@@ -46,8 +77,12 @@ const API = (() => {
   }
 
   async function refreshTokens() {
+    await ensureCsrfCookie();
     const res = await fetch(BASE + "/auth/refresh", {
       method: "POST",
+      headers: {
+        [CSRF_HEADER_NAME]: getCookie(CSRF_COOKIE_NAME) || "",
+      },
       credentials: "same-origin",
     });
     if (!res.ok) return null;
@@ -61,12 +96,15 @@ const API = (() => {
     if (!(opts.body instanceof FormData) && !headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
     }
-    const token = getToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
+    const method = methodFor(opts);
+    if (isUnsafeMethod(method)) {
+      headers[CSRF_HEADER_NAME] = getCookie(CSRF_COOKIE_NAME) || "";
+    }
     return headers;
   }
 
   async function request(path, opts = {}, retry = true, redirectOnAuthFail = true) {
+    if (isUnsafeMethod(methodFor(opts))) await ensureCsrfCookie();
     const headers = buildHeaders(opts);
     const res = await fetch(BASE + path, {
       ...opts,
@@ -90,6 +128,7 @@ const API = (() => {
   }
 
   async function authenticatedFetch(path, opts = {}, retry = true, redirectOnAuthFail = true) {
+    if (isUnsafeMethod(methodFor(opts))) await ensureCsrfCookie();
     const headers = buildHeaders(opts);
     const res = await fetch(BASE + path, {
       ...opts,
@@ -110,16 +149,14 @@ const API = (() => {
 
   return {
     async register(data) {
-      await request("/auth/register", { method: "POST", body: JSON.stringify(data) });
-      const me = await request("/auth/me");
-      setUser(me);
-      return me;
+      const payload = await request("/auth/register", { method: "POST", body: JSON.stringify(data) });
+      setUser(payload.user);
+      return payload.user;
     },
     async login(username, password) {
-      await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
-      const me = await request("/auth/me");
-      setUser(me);
-      return me;
+      const payload = await request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+      setUser(payload.user);
+      return payload.user;
     },
     async logout() {
       try {

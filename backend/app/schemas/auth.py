@@ -41,16 +41,6 @@ class UserLogin(BaseModel):
         return value.strip().lower()
 
 
-class TokenResponse(BaseModel):
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
-
-
-class RefreshRequest(BaseModel):
-    refresh_token: str
-
-
 class UserPublic(BaseModel):
     id: int
     username: str
@@ -75,3 +65,8 @@ class UserUpdate(BaseModel):
 
 class UserProfile(UserPublic):
     is_me: bool = False
+
+
+class AuthSessionResponse(BaseModel):
+    user: UserPublic
+    token_type: str = "cookie"

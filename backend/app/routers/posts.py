@@ -1,6 +1,9 @@
+from __future__ import annotations
+
+from typing import Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +17,7 @@ from app.models.post import Comment, Post, PostLike
 from app.models.user import User
 from app.schemas.post import CommentCreate, CommentOut, PostCreate, PostDetail, PostOut, PostUpdate
 from app.services.notifications import create_notification
+from app.services.rate_limit import apply_rate_limit_headers, enforce_rate_limit
 
 router = APIRouter(prefix="/posts", tags=["posts"])
 
@@ -37,7 +41,7 @@ def _looks_like_declared_image(payload: bytes, content_type: str) -> bool:
     return False
 
 
-def _resolve_post_image_path(image_url: str | None):
+def _resolve_post_image_path(image_url: Optional[str]):
     if not image_url or not image_url.startswith("/api/media/posts/"):
         return None
     relative_path = image_url.removeprefix("/api/media/").lstrip("/")
@@ -48,21 +52,21 @@ def _resolve_post_image_path(image_url: str | None):
     return None
 
 
-def _post_image_belongs_to_user(image_url: str | None, user_id: int) -> bool:
+def _post_image_belongs_to_user(image_url: Optional[str], user_id: int) -> bool:
     if not image_url:
         return True
     prefix = f"/api/media/posts/{user_id}-"
     return image_url.startswith(prefix)
 
 
-def _validate_owned_post_image(image_url: str | None, user_id: int) -> None:
+def _validate_owned_post_image(image_url: Optional[str], user_id: int) -> None:
     if image_url and not image_url.startswith("/api/media/posts/"):
         raise HTTPException(status_code=400, detail="Invalid post image")
     if image_url and not _post_image_belongs_to_user(image_url, user_id):
         raise HTTPException(status_code=403, detail="You can only attach images you uploaded")
 
 
-def _serialize_post(post: Post, viewer: User | None = None) -> PostOut:
+def _serialize_post(post: Post, viewer: Optional[User] = None) -> PostOut:
     payload = PostOut.model_validate(post, from_attributes=True)
     payload.comments_count = len(post.comments)
     if viewer:
@@ -75,7 +79,7 @@ async def get_feed(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    current_user: User | None = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     result = await db.execute(
         select(Post)
@@ -120,9 +124,22 @@ async def create_post(
 
 @router.post("/images")
 async def upload_post_image(
+    request: Request,
+    response: Response,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
 ):
+    apply_rate_limit_headers(
+        response,
+        await enforce_rate_limit(
+            request,
+            scope="upload:post-image",
+            key=str(current_user.id),
+            limit=20,
+            window_seconds=10 * 60,
+            fail_closed=False,
+        ),
+    )
     if file.content_type not in ALLOWED_POST_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG, WEBP и GIF")
 
@@ -149,7 +166,7 @@ async def upload_post_image(
 async def get_post(
     post_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User | None = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     result = await db.execute(
         select(Post)

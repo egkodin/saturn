@@ -1,18 +1,22 @@
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from __future__ import annotations
 
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+from urllib.parse import urlparse
+from uuid import uuid4
+
+from fastapi import Cookie, Depends, HTTPException, Request, Response, WebSocket, status
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from fastapi import Cookie, Depends, HTTPException, Request, Response, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from fastapi import WebSocket
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.database import get_db
+from app.services.security_state import SecurityStateUnavailable
+
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def hash_password(password: str) -> str:
@@ -23,37 +27,57 @@ def verify_password(plain: str, hashed: str) -> bool:
     return pwd_context.verify(plain, hashed)
 
 
-def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    to_encode = data.copy()
+def create_access_token(user_id: int, expires_delta: Optional[timedelta] = None) -> tuple[str, dict[str, Any]]:
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-    to_encode.update({"exp": expire, "type": "access"})
-    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    claims = {
+        "sub": str(user_id),
+        "exp": expire,
+        "type": "access",
+        "jti": uuid4().hex,
+    }
+    return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.ALGORITHM), claims
 
 
-def create_refresh_token(data: dict) -> str:
-    to_encode = data.copy()
+def create_refresh_token(
+    user_id: int,
+    *,
+    family_id: Optional[str] = None,
+) -> tuple[str, dict[str, Any]]:
     expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    to_encode.update({"exp": expire, "type": "refresh"})
-    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    claims = {
+        "sub": str(user_id),
+        "exp": expire,
+        "type": "refresh",
+        "jti": uuid4().hex,
+        "family_id": family_id or uuid4().hex,
+    }
+    return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.ALGORITHM), claims
 
 
-def decode_token(token: str) -> dict:
+def decode_token(token: str) -> dict[str, Any]:
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         return payload
-    except JWTError:
+    except JWTError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from exc
 
 
-def apply_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+def issue_csrf_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def apply_auth_cookies(
+    response: Response,
+    access_token: str,
+    refresh_token: str,
+    csrf_token: str,
+) -> None:
     common_kwargs = {
-        "httponly": True,
         "secure": settings.COOKIE_SECURE,
         "samesite": settings.COOKIE_SAMESITE,
         "domain": settings.COOKIE_DOMAIN,
@@ -63,18 +87,44 @@ def apply_auth_cookies(response: Response, access_token: str, refresh_token: str
         key=settings.ACCESS_COOKIE_NAME,
         value=access_token,
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        httponly=True,
         **common_kwargs,
     )
     response.set_cookie(
         key=settings.REFRESH_COOKIE_NAME,
         value=refresh_token,
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        httponly=True,
+        **common_kwargs,
+    )
+    response.set_cookie(
+        key=settings.CSRF_COOKIE_NAME,
+        value=csrf_token,
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        httponly=False,
         **common_kwargs,
     )
 
 
+def ensure_csrf_cookie(response: Response, csrf_token: str) -> None:
+    response.set_cookie(
+        key=settings.CSRF_COOKIE_NAME,
+        value=csrf_token,
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        httponly=False,
+        secure=settings.COOKIE_SECURE,
+        samesite=settings.COOKIE_SAMESITE,
+        domain=settings.COOKIE_DOMAIN,
+        path="/",
+    )
+
+
 def clear_auth_cookies(response: Response) -> None:
-    for cookie_name in (settings.ACCESS_COOKIE_NAME, settings.REFRESH_COOKIE_NAME):
+    for cookie_name in (
+        settings.ACCESS_COOKIE_NAME,
+        settings.REFRESH_COOKIE_NAME,
+        settings.CSRF_COOKIE_NAME,
+    ):
         response.delete_cookie(
             key=cookie_name,
             domain=settings.COOKIE_DOMAIN,
@@ -84,36 +134,100 @@ def clear_auth_cookies(response: Response) -> None:
         )
 
 
-def _extract_bearer_token(credentials: Optional[HTTPAuthorizationCredentials]) -> Optional[str]:
-    if credentials and credentials.credentials:
-        return credentials.credentials
-    return None
-
-
 def get_request_token(
-    request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     access_cookie: Optional[str] = Cookie(default=None, alias=settings.ACCESS_COOKIE_NAME),
 ) -> str:
-    token = _extract_bearer_token(credentials) or access_cookie
-    if not token:
+    if not access_cookie:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    return token
+    return access_cookie
 
 
-async def get_current_user(
-    token: str = Depends(get_request_token),
-    db: AsyncSession = Depends(get_db),
-):
-    payload = decode_token(token)
-    user_id = payload.get("sub")
-    if not user_id:
+def get_websocket_token(websocket: WebSocket) -> Optional[str]:
+    return websocket.cookies.get(settings.ACCESS_COOKIE_NAME)
+
+
+def token_ttl_seconds(payload: dict[str, Any]) -> int:
+    exp = payload.get("exp")
+    if isinstance(exp, datetime):
+        exp_ts = int(exp.timestamp())
+    elif isinstance(exp, (float, int)):
+        exp_ts = int(exp)
+    else:
         raise HTTPException(status_code=401, detail="Invalid token payload")
+    return max(exp_ts - int(datetime.now(timezone.utc).timestamp()), 1)
 
-    from app.models.user import User
+
+def get_token_jti(payload: dict[str, Any]) -> str:
+    jti = str(payload.get("jti") or "").strip()
+    if not jti:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+    return jti
+
+
+def get_refresh_family_id(payload: dict[str, Any]) -> str:
+    family_id = str(payload.get("family_id") or "").strip()
+    if not family_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+    return family_id
+
+
+def get_csrf_request_header(request: Request) -> str:
+    return request.headers.get(settings.CSRF_HEADER_NAME, "")
+
+
+def normalized_origin(value: str) -> str:
+    parsed = urlparse(value)
+    if not parsed.scheme or not parsed.netloc:
+        raise ValueError("Invalid origin")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def trusted_origins_for_request(request: Request) -> set[str]:
+    current_origin = normalized_origin(str(request.base_url).rstrip("/"))
+    configured = {
+        normalized_origin(origin)
+        for origin in settings.cors_origins
+        if origin.strip()
+    }
+    configured.add(current_origin)
+    return configured
+
+
+def extract_origin_or_referer(request: Request) -> str:
+    origin = request.headers.get("origin")
+    if origin:
+        try:
+            return normalized_origin(origin)
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail="Origin validation failed") from exc
+    referer = request.headers.get("referer")
+    if referer:
+        try:
+            return normalized_origin(referer)
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail="Origin validation failed") from exc
+    raise HTTPException(status_code=403, detail="Origin validation failed")
+
+
+def require_valid_origin(request: Request) -> None:
+    request_origin = extract_origin_or_referer(request)
+    if request_origin not in trusted_origins_for_request(request):
+        raise HTTPException(status_code=403, detail="Origin validation failed")
+
+
+def require_valid_csrf(request: Request) -> None:
+    csrf_cookie = request.cookies.get(settings.CSRF_COOKIE_NAME)
+    csrf_header = get_csrf_request_header(request)
+    if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+
+async def _load_active_user(db: AsyncSession, user_id: int):
     from sqlalchemy import select
 
-    result = await db.execute(select(User).where(User.id == int(user_id)))
+    from app.models.user import User
+
+    result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
@@ -122,50 +236,59 @@ async def get_current_user(
     return user
 
 
+async def get_current_user(
+    request: Request,
+    token: str = Depends(get_request_token),
+    db: AsyncSession = Depends(get_db),
+):
+    payload = decode_token(token)
+    if payload.get("type") != "access":
+        raise HTTPException(status_code=401, detail="Invalid token type")
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    try:
+        if await request.app.state.security_state.is_access_token_revoked(get_token_jti(payload)):
+            raise HTTPException(status_code=401, detail="Session expired")
+    except SecurityStateUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
+
+    return await _load_active_user(db, int(user_id))
+
+
 async def get_optional_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    request: Request,
     access_cookie: Optional[str] = Cookie(default=None, alias=settings.ACCESS_COOKIE_NAME),
     db: AsyncSession = Depends(get_db),
 ):
-    token = _extract_bearer_token(credentials) or access_cookie
-    if not token:
+    if not access_cookie:
         return None
     try:
-        payload = decode_token(token)
+        payload = decode_token(access_cookie)
+        if payload.get("type") != "access":
+            return None
+        if await request.app.state.security_state.is_access_token_revoked(get_token_jti(payload)):
+            return None
         user_id = payload.get("sub")
         if not user_id:
             return None
-        from app.models.user import User
-        from sqlalchemy import select
-
-        result = await db.execute(select(User).where(User.id == int(user_id)))
-        user = result.scalar_one_or_none()
-        if not user or not user.is_active:
-            return None
-        return user
-    except HTTPException:
+        return await _load_active_user(db, int(user_id))
+    except (HTTPException, SecurityStateUnavailable):
         return None
 
 
-def get_websocket_token(websocket: WebSocket, query_token: Optional[str] = None) -> Optional[str]:
-    if query_token:
-        return query_token
-    return websocket.cookies.get(settings.ACCESS_COOKIE_NAME)
-
-
-async def get_current_user_ws(token: str, db: AsyncSession) -> Optional[object]:
-    """For WebSocket auth - returns None instead of raising."""
+async def get_current_user_ws(token: str, db: AsyncSession, security_state) -> Optional[object]:
     try:
         payload = decode_token(token)
+        if payload.get("type") != "access":
+            return None
+        if await security_state.is_access_token_revoked(get_token_jti(payload)):
+            return None
         user_id = payload.get("sub")
         if not user_id:
             return None
-        from app.models.user import User
-        from sqlalchemy import select
-        result = await db.execute(select(User).where(User.id == int(user_id)))
-        user = result.scalar_one_or_none()
-        if not user or not user.is_active:
-            return None
-        return user
-    except Exception:
+        return await _load_active_user(db, int(user_id))
+    except (HTTPException, SecurityStateUnavailable):
         return None

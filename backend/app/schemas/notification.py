@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 from datetime import datetime
+from typing import Optional
 
 from pydantic import BaseModel
 
@@ -10,7 +13,7 @@ class NotificationOut(BaseModel):
     type: NotificationType
     title: str
     body: str
-    link: str | None
+    link: Optional[str]
     is_read: bool
     created_at: datetime
 

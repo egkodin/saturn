@@ -24,12 +24,14 @@ class Settings(BaseSettings):
     MAX_POST_IMAGE_UPLOAD_BYTES: int = 10 * 1024 * 1024
     CHAT_TEMP_UPLOAD_TTL_SECONDS: int = 60 * 60 * 6
 
-    SECRET_KEY: str = "change-me-in-production-min-32-chars-long"
+    SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
     ACCESS_COOKIE_NAME: str = "saturn_access"
     REFRESH_COOKIE_NAME: str = "saturn_refresh"
+    CSRF_COOKIE_NAME: str = "saturn_csrf"
+    CSRF_HEADER_NAME: str = "X-CSRF-Token"
     COOKIE_SECURE: bool = False
     COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
     COOKIE_DOMAIN: Optional[str] = None
@@ -87,7 +89,7 @@ class Settings(BaseSettings):
 
     @property
     def logs_path(self) -> Path:
-        return PROJECT_ROOT / self.LOG_DIR
+        return BACKEND_ROOT / self.LOG_DIR
 
     @property
     def media_path(self) -> Path:
@@ -104,12 +106,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security(self) -> "Settings":
-        insecure_secret = self.SECRET_KEY == "change-me-in-production-min-32-chars-long"
-        if self.APP_ENV == "production":
-            if insecure_secret or len(self.SECRET_KEY) < 32:
-                raise ValueError("SECRET_KEY must be set to a strong value in production")
-            if self.COOKIE_SAMESITE == "none" and not self.COOKIE_SECURE:
-                raise ValueError("COOKIE_SECURE must be enabled when COOKIE_SAMESITE is 'none'")
+        if not self.SECRET_KEY or len(self.SECRET_KEY) < 32:
+            raise ValueError("SECRET_KEY must be set to a strong value at least 32 characters long")
+        if self.COOKIE_SAMESITE == "none" and not self.COOKIE_SECURE:
+            raise ValueError("COOKIE_SECURE must be enabled when COOKIE_SAMESITE is 'none'")
         return self
 
 
