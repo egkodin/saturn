@@ -20,7 +20,7 @@ router = APIRouter(prefix="/search", tags=["search"])
 
 def _serialize_post(post: Post, viewer: Optional[User]) -> PostOut:
     payload = PostOut.model_validate(post, from_attributes=True)
-    payload.comments_count = len(post.comments)
+    payload.comments_count = sum(1 for comment in post.comments if not comment.is_deleted)
     if viewer:
         payload.liked_by_me = any(like.user_id == viewer.id for like in post.post_likes)
     return payload

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     MAX_CHAT_IMAGE_UPLOAD_BYTES: int = 10 * 1024 * 1024
     MAX_POST_IMAGE_UPLOAD_BYTES: int = 10 * 1024 * 1024
     CHAT_TEMP_UPLOAD_TTL_SECONDS: int = 60 * 60 * 6
+    ADMIN_USERNAMES: str = ""
 
     SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
@@ -86,6 +87,14 @@ class Settings(BaseSettings):
             if origin.strip()
         ]
         return list(dict.fromkeys(base_origins + extra_origins))
+
+    @property
+    def admin_usernames(self) -> set[str]:
+        return {
+            username.strip().lower()
+            for username in self.ADMIN_USERNAMES.split(",")
+            if username.strip()
+        }
 
     @property
     def logs_path(self) -> Path:

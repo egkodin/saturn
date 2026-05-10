@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Профиль — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css?v=20260510-image-compress">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-admin">
 <style>
   .profile-layout {
     display:grid;
@@ -391,7 +391,7 @@
   </div>
 </div>
 
-<script src="/static/js/api.js?v=20260510-image-compress"></script>
+<script src="/static/js/api.js?v=20260510-admin"></script>
 <script>
   let currentUser = null;
   let cropState = {
@@ -487,7 +487,7 @@
     const params = new URLSearchParams(window.location.search);
     const username = params.get("u") || me?.username;
     if (!username) {
-      window.location.href = "/login?v=20260510-image-compress";
+      window.location.href = "/login?v=20260510-admin";
       return;
     }
 
@@ -528,7 +528,7 @@
 
   async function deletePost(postId) {
     if (!currentUser) {
-      window.location.href = "/login?v=20260510-image-compress";
+      window.location.href = "/login?v=20260510-admin";
       return;
     }
     const approved = await confirmAction({

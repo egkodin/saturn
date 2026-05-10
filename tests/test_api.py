@@ -3,9 +3,11 @@ from pathlib import Path
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from app.core.config import Settings, settings
 from app.core.security import get_websocket_token
+from app.models.user import User
 
 
 TEST_ORIGIN = "http://testserver"
@@ -41,6 +43,15 @@ async def register_user(
     )
     assert response.status_code == 201, response.text
     return response
+
+
+async def promote_to_admin(test_app, username: str):
+    async with test_app.state.session_local() as session:
+        result = await session.execute(select(User).where(User.username == username))
+        user = result.scalar_one()
+        user.is_admin = True
+        session.add(user)
+        await session.commit()
 
 
 class MockStreamResponse:
@@ -256,6 +267,83 @@ async def test_search_returns_users_and_posts(client: AsyncClient):
     payload = response.json()
     assert payload["users"][0]["username"] == "saturn_nova"
     assert payload["posts"][0]["title"] == "Saturn Mission"
+
+
+async def test_admin_post_moderation_requires_reason_and_notifies_author(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as author:
+        await register_user(author, "postauthor", "postauthor@example.com")
+        create_post = await author.post(
+            "/api/posts/",
+            json={"title": "Needs review", "content": "Bad content"},
+            headers=await prime_csrf(author),
+        )
+        assert create_post.status_code == 201
+        post_id = create_post.json()["id"]
+
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
+            await register_user(admin, "adminuser", "admin@example.com")
+            await promote_to_admin(test_app, "adminuser")
+
+            missing_reason = await admin.request(
+                "DELETE",
+                f"/api/admin/posts/{post_id}",
+                json={"reason": "bad"},
+                headers=await prime_csrf(admin),
+            )
+            assert missing_reason.status_code == 422
+
+            deleted = await admin.request(
+                "DELETE",
+                f"/api/admin/posts/{post_id}",
+                json={"reason": "Нарушает правила сообщества"},
+                headers=await prime_csrf(admin),
+            )
+            assert deleted.status_code == 204
+
+        feed = await author.get("/api/posts/")
+        assert feed.status_code == 200
+        assert feed.json() == []
+        notifications = await author.get("/api/notifications/")
+        assert notifications.status_code == 200
+        assert notifications.json()[0]["title"] == "Пост удалён модератором"
+        assert "Нарушает правила" in notifications.json()[0]["body"]
+
+
+async def test_admin_comment_moderation_hides_comment_and_notifies_author(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as author:
+        await register_user(author, "commentauthor", "commentauthor@example.com")
+        create_post = await author.post(
+            "/api/posts/",
+            json={"title": "Discussion", "content": "Start"},
+            headers=await prime_csrf(author),
+        )
+        post_id = create_post.json()["id"]
+        add_comment = await author.post(
+            f"/api/posts/{post_id}/comments",
+            json={"content": "Offensive comment"},
+            headers=await prime_csrf(author),
+        )
+        assert add_comment.status_code == 201
+        comment_id = add_comment.json()["id"]
+
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
+            await register_user(admin, "commentadmin", "commentadmin@example.com")
+            await promote_to_admin(test_app, "commentadmin")
+            deleted = await admin.request(
+                "DELETE",
+                f"/api/admin/comments/{comment_id}",
+                json={"reason": "Оскорбление участников"},
+                headers=await prime_csrf(admin),
+            )
+            assert deleted.status_code == 204
+
+        post = await author.get(f"/api/posts/{post_id}")
+        assert post.status_code == 200
+        assert post.json()["comments"] == []
+        notifications = await author.get("/api/notifications/")
+        assert notifications.status_code == 200
+        assert notifications.json()[0]["title"] == "Комментарий удалён модератором"
+        assert "Оскорбление" in notifications.json()[0]["body"]
 
 
 async def test_chat_room_validation(client: AsyncClient):

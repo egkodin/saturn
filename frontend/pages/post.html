@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Пост — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css?v=20260510-image-compress">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-admin">
 <style>
   .post-layout {
     display:grid;
@@ -308,7 +308,7 @@
   <img id="post-image-lightbox-img" alt="Изображение поста">
 </div>
 
-<script src="/static/js/api.js?v=20260510-image-compress"></script>
+<script src="/static/js/api.js?v=20260510-admin"></script>
 <script>
   let currentUser = null;
   let currentPost = null;
@@ -321,6 +321,7 @@
   function renderPost(post) {
     document.title = `${post.title || "Пост"} — Saturn`;
     const isOwnPost = currentUser && currentUser.id === post.author.id;
+    const canDeletePost = Boolean(currentUser?.is_admin || isOwnPost);
     const shell = document.getElementById("post-shell");
     shell.innerHTML = `
       <div class="post-stack">
@@ -337,7 +338,7 @@
           </div>
           <div class="post-actions">
             <div class="post-contribution">${contributionBadge(post, { micro: true })}</div>
-            ${isOwnPost ? '<button class="btn-sm" type="button" onclick="deleteCurrentPost()">Удалить</button>' : ""}
+            ${canDeletePost ? '<button class="btn-sm" type="button" onclick="deleteCurrentPost()">Удалить</button>' : ""}
             <a class="btn-sm" href="/feed">К ленте</a>
           </div>
         </div>
@@ -388,7 +389,7 @@
       wrap.innerHTML = `
         <div class="comment-form">
           <div style="color:var(--muted);line-height:1.75">Чтобы участвовать в обсуждении, войди в аккаунт.</div>
-          <a class="btn-primary-sm" href="/login?v=20260510-image-compress" style="width:max-content">Войти</a>
+          <a class="btn-primary-sm" href="/login?v=20260510-admin" style="width:max-content">Войти</a>
         </div>
       `;
       return;
@@ -411,7 +412,7 @@
       return;
     }
     list.innerHTML = comments.map((comment) => `
-      <article class="comment-card">
+      <article class="comment-card" data-comment-id="${comment.id}">
         <div class="comment-head">
           <div class="comment-author">
             <div class="comment-avatar">${avatarMarkup(comment.author)}</div>
@@ -420,7 +421,10 @@
               <div class="comment-meta">@${escHtml(comment.author.username)}</div>
             </div>
           </div>
-          <div class="comment-meta">${formatDate(comment.created_at)}</div>
+          <div style="display:flex;align-items:center;gap:.55rem;flex-wrap:wrap">
+            <div class="comment-meta">${formatDate(comment.created_at)}</div>
+            ${currentUser?.is_admin ? `<button class="btn-sm" type="button" onclick="deleteCommentAsAdmin(${comment.id})">Удалить</button>` : ""}
+          </div>
         </div>
         <div class="comment-text">${escHtml(comment.content)}</div>
       </article>
@@ -451,7 +455,7 @@
 
   async function submitComment() {
     if (!currentUser || !currentPost) {
-      window.location.href = "/login?v=20260510-image-compress";
+      window.location.href = "/login?v=20260510-admin";
       return;
     }
 
@@ -474,7 +478,7 @@
 
   async function toggleLike() {
     if (!currentUser || !currentPost) {
-      window.location.href = "/login?v=20260510-image-compress";
+      window.location.href = "/login?v=20260510-admin";
       return;
     }
 
@@ -493,28 +497,69 @@
 
   async function deleteCurrentPost() {
     if (!currentUser || !currentPost) {
-      window.location.href = "/login?v=20260510-image-compress";
+      window.location.href = "/login?v=20260510-admin";
       return;
     }
-    if (currentUser.id !== currentPost.author.id) {
+    if (!currentUser.is_admin && currentUser.id !== currentPost.author.id) {
       toast("Можно удалить только свой пост", "error");
       return;
     }
+    let reason = "";
+    if (currentUser.is_admin) {
+      reason = await askModerationReason({
+        title: "Удалить пост?",
+        text: "Причина обязательна: автор получит уведомление с этим текстом.",
+        confirmLabel: "Удалить",
+      });
+      if (!reason) return;
+    }
     const approved = await confirmAction({
       title: "Удалить пост?",
-      text: "Пост и его обсуждение будут удалены. Это действие нельзя отменить.",
+      text: currentUser.is_admin
+        ? "Пост будет скрыт из ленты, действие попадёт в журнал модерации."
+        : "Пост и его обсуждение будут удалены. Это действие нельзя отменить.",
       confirmLabel: "Удалить",
     });
     if (!approved) return;
 
     try {
-      await API.deletePost(currentPost.id);
+      if (currentUser.is_admin) {
+        await API.adminDeletePost(currentPost.id, reason);
+      } else {
+        await API.deletePost(currentPost.id);
+      }
       toast("Пост удалён", "success");
       setTimeout(() => {
         window.location.href = "/feed";
       }, 300);
     } catch (e) {
       toast(e.detail || "Не удалось удалить пост", "error");
+    }
+  }
+
+  async function deleteCommentAsAdmin(commentId) {
+    if (!currentUser?.is_admin) {
+      toast("Недостаточно прав", "error");
+      return;
+    }
+    const reason = await askModerationReason({
+      title: "Удалить комментарий?",
+      text: "Причина обязательна: автор комментария получит уведомление.",
+      confirmLabel: "Удалить",
+    });
+    if (!reason) return;
+    const approved = await confirmAction({
+      title: "Удалить комментарий?",
+      text: "Комментарий будет скрыт, действие попадёт в журнал модерации.",
+      confirmLabel: "Удалить",
+    });
+    if (!approved) return;
+    try {
+      await API.adminDeleteComment(commentId, reason);
+      toast("Комментарий удалён", "success");
+      await loadPost();
+    } catch (e) {
+      toast(e.detail || "Не удалось удалить комментарий", "error");
     }
   }
 

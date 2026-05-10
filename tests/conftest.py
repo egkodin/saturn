@@ -12,7 +12,7 @@ os.environ.setdefault("FRONTEND_URL", "http://testserver")
 
 from app.db.database import Base, get_db
 from app.main import app
-from app.models import collab, message, notification, post, user  # noqa: F401
+from app.models import collab, message, moderation, notification, post, user  # noqa: F401
 from app.services.security_state import MemorySecurityState
 
 

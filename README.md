@@ -14,6 +14,7 @@
 - cookie-based auth вместо хранения JWT в `localStorage`
 - профили пользователей и страница `/profile`
 - поиск по пользователям и постам
+- админ-панель `/admin` со статистикой, журналом модерации и удалением постов/комментариев с обязательной причиной
 - уведомления о лайках, комментариях и сообщениях
 - история версий документов и откат в редакторе
 - валидация комнат чата и безопаснее WebSocket-auth
@@ -55,6 +56,7 @@ docker compose up --build
 - `http://localhost/chat` — чат
 - `http://localhost/editor` — AI-редактор
 - `http://localhost/profile?u=<username>` — профиль
+- `http://localhost/admin` — админ-панель
 - `http://localhost/api/docs` — Swagger
 
 ## Локальная разработка без Docker
@@ -129,6 +131,7 @@ pytest
 - `POSTGRES_*`
 - `FRONTEND_URL`
 - `LOG_LEVEL`
+- `ADMIN_USERNAMES` — список username через запятую; эти пользователи получают права администратора при старте backend
 
 Смотри полный шаблон в `.env.example`.
 

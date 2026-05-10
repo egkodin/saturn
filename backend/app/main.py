@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.core.security import ensure_csrf_cookie, issue_csrf_token, require_valid_csrf, require_valid_origin
 from app.db.database import create_tables
-from app.routers import auth, chat, collab, notifications, posts, search
+from app.routers import admin, auth, chat, collab, notifications, posts, search
 from app.services.security_state import build_default_security_state
 
 
@@ -106,6 +106,7 @@ async def add_request_context(request: Request, call_next):
 
 
 app.include_router(auth.router, prefix="/api")
+app.include_router(admin.router, prefix="/api")
 app.include_router(posts.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(collab.router, prefix="/api")

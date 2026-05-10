@@ -68,7 +68,7 @@ async def get_db():
 
 
 async def create_tables():
-    from app.models import collab, message, notification, post, user  # noqa
+    from app.models import collab, message, moderation, notification, post, user  # noqa
 
     for attempt in range(1, 16):
         try:
@@ -90,6 +90,50 @@ async def create_tables():
                     await conn.execute(
                         text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_url VARCHAR(512)")
                     )
+                    await conn.execute(
+                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS moderation_reason TEXT")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS moderated_at TIMESTAMP WITH TIME ZONE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS moderated_by_id INTEGER REFERENCES users(id)")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS moderation_reason TEXT")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS moderated_at TIMESTAMP WITH TIME ZONE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS moderated_by_id INTEGER REFERENCES users(id)")
+                    )
+                    await conn.execute(
+                        text(
+                            "CREATE TABLE IF NOT EXISTS moderation_actions ("
+                            "id SERIAL PRIMARY KEY, "
+                            "admin_id INTEGER NOT NULL REFERENCES users(id), "
+                            "target_type VARCHAR(40) NOT NULL, "
+                            "target_id INTEGER NOT NULL, "
+                            "target_user_id INTEGER REFERENCES users(id), "
+                            "action VARCHAR(40) NOT NULL, "
+                            "reason TEXT NOT NULL, "
+                            "snapshot TEXT, "
+                            "created_at TIMESTAMP WITH TIME ZONE NOT NULL"
+                            ")"
+                        )
+                    )
+                    for username in settings.admin_usernames:
+                        await conn.execute(
+                            text("UPDATE users SET is_admin = true WHERE username = :username"),
+                            {"username": username},
+                        )
                     await conn.execute(
                         text(
                             "CREATE TABLE IF NOT EXISTS message_deletions ("

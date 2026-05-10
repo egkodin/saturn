@@ -1,4 +1,4 @@
-const SATURN_LOGIN_URL = "/login?v=20260510-image-compress";
+const SATURN_LOGIN_URL = "/login?v=20260510-admin";
 
 const API = (() => {
   const BASE = "/api";
@@ -279,6 +279,28 @@ const API = (() => {
     async markAllNotificationsRead() {
       return request("/notifications/read-all", { method: "POST" });
     },
+    async getAdminDashboard() {
+      return request("/admin/dashboard");
+    },
+    async searchAdminUsers(query = "", limit = 20) {
+      return request(`/admin/users?q=${encodeURIComponent(query)}&limit=${limit}`);
+    },
+    async adminDeletePost(postId, reason) {
+      return request(`/admin/posts/${postId}`, { method: "DELETE", body: JSON.stringify({ reason }) });
+    },
+    async adminDeleteComment(commentId, reason) {
+      return request(`/admin/comments/${commentId}`, { method: "DELETE", body: JSON.stringify({ reason }) });
+    },
+    async adminResetProfile(userId, reason, options = {}) {
+      return request(`/admin/users/${userId}/reset-profile`, {
+        method: "POST",
+        body: JSON.stringify({
+          reason,
+          reset_username: Boolean(options.resetUsername),
+          reset_avatar: Boolean(options.resetAvatar),
+        }),
+      });
+    },
 
     getToken,
     getRefreshToken,
@@ -288,6 +310,81 @@ const API = (() => {
     clearSession,
     isLoggedIn: () => !!getUser(),
   };
+})();
+
+const ReasonPrompt = (() => {
+  let mounted = false;
+  let resolver = null;
+
+  function ensureMounted() {
+    if (mounted) return;
+    mounted = true;
+    const root = document.createElement("div");
+    root.id = "reason-overlay";
+    root.className = "confirm-overlay";
+    root.innerHTML = `
+      <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="reason-title">
+        <div class="confirm-title" id="reason-title"></div>
+        <div class="confirm-text" id="reason-text"></div>
+        <textarea id="reason-input" rows="4" maxlength="500" placeholder="Укажи причину для пользователя и журнала модерации"></textarea>
+        <div class="form-error" id="reason-error" style="display:none"></div>
+        <div class="confirm-actions">
+          <button type="button" class="btn-sm" id="reason-cancel-btn">Отмена</button>
+          <button type="button" class="btn-danger-sm" id="reason-accept-btn">Выполнить</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(root);
+    root.addEventListener("click", (event) => {
+      if (event.target === root) close(null);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && root.classList.contains("show")) close(null);
+    });
+    root.querySelector("#reason-cancel-btn").addEventListener("click", () => close(null));
+    root.querySelector("#reason-accept-btn").addEventListener("click", () => {
+      const input = root.querySelector("#reason-input");
+      const reason = input.value.trim().replace(/\s+/g, " ");
+      const error = root.querySelector("#reason-error");
+      if (reason.length < 5) {
+        error.textContent = "Причина обязательна, минимум 5 символов.";
+        error.style.display = "block";
+        input.focus();
+        return;
+      }
+      close(reason);
+    });
+  }
+
+  function close(result) {
+    const root = document.getElementById("reason-overlay");
+    if (!root) return;
+    root.classList.remove("show");
+    const done = resolver;
+    resolver = null;
+    if (done) done(result);
+  }
+
+  function open({
+    title = "Причина модерации",
+    text = "Пользователь увидит эту причину в уведомлении.",
+    confirmLabel = "Выполнить",
+  } = {}) {
+    ensureMounted();
+    const root = document.getElementById("reason-overlay");
+    root.querySelector("#reason-title").textContent = title;
+    root.querySelector("#reason-text").textContent = text;
+    root.querySelector("#reason-accept-btn").textContent = confirmLabel;
+    root.querySelector("#reason-input").value = "";
+    root.querySelector("#reason-error").style.display = "none";
+    root.classList.add("show");
+    setTimeout(() => root.querySelector("#reason-input").focus(), 0);
+    return new Promise((resolve) => {
+      resolver = resolve;
+    });
+  }
+
+  return { open };
 })();
 
 const Confirm = (() => {
@@ -493,6 +590,10 @@ async function confirmAction(options) {
   return Confirm.open(options);
 }
 
+async function askModerationReason(options) {
+  return ReasonPrompt.open(options);
+}
+
 async function renderNotifications() {
   const body = document.getElementById("notifications-body");
   const badge = document.getElementById("notifications-badge");
@@ -541,6 +642,7 @@ function initNav(activePage) {
       <a href="/feed" class="${activePage === "feed" ? "active" : ""}">Лента</a>
       <a href="/chat" class="${activePage === "chat" ? "active" : ""}">Чат</a>
       <a href="/editor" class="${activePage === "editor" ? "active" : ""}">Редактор</a>
+      ${user?.is_admin ? `<a href="/admin" class="${activePage === "admin" ? "active" : ""}">Админ</a>` : ""}
     </div>
     <div class="nav-right">
       ${user ? `

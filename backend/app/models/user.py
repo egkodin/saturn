@@ -34,6 +34,7 @@ class User(Base):
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
@@ -44,7 +45,12 @@ class User(Base):
     )
 
     # Relationships
-    posts: Mapped[List["Post"]] = relationship("Post", back_populates="author", lazy="select")
+    posts: Mapped[List["Post"]] = relationship(
+        "Post",
+        back_populates="author",
+        foreign_keys="Post.author_id",
+        lazy="select",
+    )
     sent_messages: Mapped[List["Message"]] = relationship(
         "Message", back_populates="sender", foreign_keys="Message.sender_id", lazy="select"
     )

@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Админ — Saturn</title>
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-admin">
+<style>
+  .admin-layout {
+    display:grid;
+    gap:1rem;
+  }
+  .admin-head {
+    display:flex;
+    align-items:flex-end;
+    justify-content:space-between;
+    gap:1rem;
+    flex-wrap:wrap;
+  }
+  .admin-title {
+    font-family:var(--ff-sans);
+    font-size:clamp(1.7rem, 3vw, 2.4rem);
+    line-height:1.08;
+    font-weight:800;
+  }
+  .admin-grid {
+    display:grid;
+    grid-template-columns:repeat(4, minmax(0, 1fr));
+    gap:.85rem;
+  }
+  .metric-card, .admin-panel {
+    border:1px solid var(--border);
+    border-radius:var(--r);
+    background:var(--card);
+    box-shadow:var(--shadow);
+  }
+  .metric-card {
+    display:grid;
+    gap:.35rem;
+    min-height:108px;
+    padding:1rem;
+  }
+  .metric-label {
+    color:var(--muted);
+    font-family:var(--ff-sans);
+    font-size:.66rem;
+    font-weight:800;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+  }
+  .metric-value {
+    font-family:var(--ff-sans);
+    font-size:2rem;
+    line-height:1;
+    font-weight:800;
+  }
+  .metric-note {
+    color:var(--dim);
+    font-family:var(--ff-mono);
+    font-size:.64rem;
+  }
+  .admin-two-col {
+    display:grid;
+    grid-template-columns:minmax(0, 1fr) minmax(360px, .8fr);
+    gap:1rem;
+    align-items:start;
+  }
+  .admin-panel {
+    padding:1rem;
+    display:grid;
+    gap:.85rem;
+  }
+  .admin-panel-head {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:.75rem;
+    flex-wrap:wrap;
+  }
+  .admin-list {
+    display:grid;
+    gap:.65rem;
+  }
+  .admin-row {
+    display:grid;
+    grid-template-columns:minmax(0, 1fr) auto;
+    gap:.75rem;
+    align-items:center;
+    padding:.85rem;
+    border:1px solid rgba(255,255,255,.06);
+    border-radius:12px;
+    background:rgba(255,255,255,.02);
+  }
+  .admin-user {
+    display:flex;
+    align-items:center;
+    gap:.75rem;
+    min-width:0;
+  }
+  .admin-avatar {
+    width:42px;
+    height:42px;
+    border-radius:16px;
+    overflow:hidden;
+    border:1px solid var(--border);
+    flex-shrink:0;
+  }
+  .admin-user-main {
+    min-width:0;
+  }
+  .admin-user-main strong,
+  .admin-action-title {
+    display:block;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  .admin-meta {
+    color:var(--dim);
+    font-family:var(--ff-mono);
+    font-size:.62rem;
+  }
+  .admin-actions {
+    display:flex;
+    gap:.5rem;
+    justify-content:flex-end;
+    flex-wrap:wrap;
+  }
+  .admin-search {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:.65rem;
+  }
+  .admin-status {
+    min-height:1rem;
+    color:var(--dim);
+    font-family:var(--ff-mono);
+    font-size:.66rem;
+  }
+  .reset-choice-list {
+    display:grid;
+    gap:.7rem;
+    margin-top:1rem;
+  }
+  .reset-choice {
+    display:flex;
+    align-items:flex-start;
+    gap:.7rem;
+    padding:.85rem;
+    border:1px solid rgba(255,255,255,.07);
+    border-radius:12px;
+    background:rgba(255,255,255,.025);
+    cursor:pointer;
+  }
+  .reset-choice input {
+    width:auto;
+    margin-top:.2rem;
+    accent-color:var(--gold);
+  }
+  .reset-choice strong {
+    display:block;
+    font-size:.9rem;
+  }
+  .reset-choice span {
+    display:block;
+    color:var(--dim);
+    font-size:.78rem;
+    line-height:1.55;
+  }
+  .reset-reason {
+    margin-top:.9rem;
+  }
+  @media (max-width: 920px) {
+    .admin-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+    .admin-two-col { grid-template-columns:1fr; }
+  }
+  @media (max-width: 560px) {
+    .admin-grid { grid-template-columns:1fr; }
+    .admin-search, .admin-row { grid-template-columns:1fr; }
+    .admin-actions { justify-content:flex-start; }
+  }
+</style>
+</head>
+<body class="app-shell">
+<nav id="main-nav"></nav>
+
+<div class="page-wrap">
+  <main class="admin-layout">
+    <header class="admin-head">
+      <div>
+        <div class="section-label">Модерация</div>
+        <h1 class="admin-title">Админ-панель</h1>
+      </div>
+      <button class="btn-sm" type="button" onclick="loadDashboard()">Обновить</button>
+    </header>
+
+    <section class="admin-grid" id="stats-grid">
+      <div class="empty"><span class="spinner"></span></div>
+    </section>
+
+    <section class="admin-two-col">
+      <div class="admin-panel">
+        <div class="admin-panel-head">
+          <div class="section-label">Пользователи</div>
+          <div class="admin-search">
+            <input id="user-search" type="search" placeholder="username, имя или email">
+            <button class="btn-sm" type="button" onclick="searchUsers()">Найти</button>
+          </div>
+        </div>
+        <div class="admin-status" id="users-status"></div>
+        <div class="admin-list" id="users-list"></div>
+      </div>
+
+      <div class="admin-panel">
+        <div class="admin-panel-head">
+          <div class="section-label">Журнал</div>
+        </div>
+        <div class="admin-list" id="actions-list"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="confirm-overlay" id="profile-reset-overlay">
+  <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="profile-reset-title">
+    <div class="confirm-title" id="profile-reset-title">Сбросить профиль</div>
+    <div class="confirm-text">Выбери, что именно нужно сбросить. Причина обязательна и будет отправлена пользователю.</div>
+    <div class="reset-choice-list">
+      <label class="reset-choice">
+        <input type="checkbox" id="reset-username-checkbox">
+        <span>
+          <strong>Ник</strong>
+          <span>Username и отображаемое имя будут заменены нейтральными значениями.</span>
+        </span>
+      </label>
+      <label class="reset-choice">
+        <input type="checkbox" id="reset-avatar-checkbox">
+        <span>
+          <strong>Фото профиля</strong>
+          <span>Аватар будет удалён.</span>
+        </span>
+      </label>
+    </div>
+    <textarea class="reset-reason" id="profile-reset-reason" rows="4" maxlength="500" placeholder="Причина модерации"></textarea>
+    <div class="form-error" id="profile-reset-error" style="display:none"></div>
+    <div class="confirm-actions">
+      <button class="btn-sm" type="button" onclick="closeProfileResetModal()">Отмена</button>
+      <button class="btn-danger-sm" type="button" onclick="submitProfileResetModal()">Сбросить</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/api.js?v=20260510-admin"></script>
+<script>
+  let currentUser = null;
+  let pendingResetUserId = null;
+
+  function metric(label, value, note = "") {
+    return `
+      <div class="metric-card">
+        <div class="metric-label">${escHtml(label)}</div>
+        <div class="metric-value">${escHtml(value)}</div>
+        <div class="metric-note">${escHtml(note)}</div>
+      </div>
+    `;
+  }
+
+  function renderStats(stats) {
+    document.getElementById("stats-grid").innerHTML = [
+      metric("Всего пользователей", stats.total_users, `${stats.active_users} активных`),
+      metric("Новые за 24 часа", stats.new_users_24h, `${stats.admins} админов`),
+      metric("Посты", stats.published_posts, `${stats.hidden_posts} скрыто`),
+      metric("Комментарии", stats.visible_comments, `${stats.hidden_comments} скрыто`),
+      metric("Лайки", stats.likes, "за всё время"),
+      metric("Уведомления", stats.unread_notifications, "непрочитанные"),
+      metric("Активные", stats.active_users, `${stats.inactive_users} отключено`),
+      metric("Действия", stats.moderation_actions, "модерация"),
+    ].join("");
+  }
+
+  function userRow(item) {
+    return `
+      <article class="admin-row">
+        <div class="admin-user">
+          <div class="admin-avatar">${avatarMarkup(item)}</div>
+          <div class="admin-user-main">
+            <strong>${escHtml(item.display_name || item.username)}</strong>
+            <div class="admin-meta">@${escHtml(item.username)} · ${escHtml(item.email)} · ${item.is_admin ? "admin" : "user"}</div>
+          </div>
+        </div>
+        <div class="admin-actions">
+          <a class="btn-sm" href="/profile?u=${encodeURIComponent(item.username)}">Профиль</a>
+          <button class="btn-danger-sm" type="button" onclick="openProfileResetModal(${item.id})">Сбросить...</button>
+        </div>
+      </article>
+    `;
+  }
+
+  function actionRow(item) {
+    const target = item.target_user ? `@${item.target_user.username}` : `${item.target_type} #${item.target_id}`;
+    return `
+      <article class="admin-row">
+        <div>
+          <strong class="admin-action-title">${escHtml(item.action)} · ${escHtml(target)}</strong>
+          <div class="admin-meta">${escHtml(item.reason)}</div>
+          <div class="admin-meta">${formatDate(item.created_at)} · @${escHtml(item.admin.username)}</div>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderUsers(users) {
+    const list = document.getElementById("users-list");
+    list.innerHTML = users.length ? users.map(userRow).join("") : '<div class="empty">Ничего не найдено</div>';
+  }
+
+  function renderActions(actions) {
+    const list = document.getElementById("actions-list");
+    list.innerHTML = actions.length ? actions.map(actionRow).join("") : '<div class="empty">Действий пока нет</div>';
+  }
+
+  async function loadDashboard() {
+    try {
+      const data = await API.getAdminDashboard();
+      renderStats(data.stats);
+      renderUsers(data.recent_users || []);
+      renderActions(data.recent_actions || []);
+      document.getElementById("users-status").textContent = "Последние зарегистрированные";
+    } catch (e) {
+      toast(e.detail || "Не удалось загрузить админ-панель", "error");
+      if (e.detail === "Admin access required") window.location.href = "/feed";
+    }
+  }
+
+  async function searchUsers() {
+    const query = document.getElementById("user-search").value.trim();
+    try {
+      const users = await API.searchAdminUsers(query, 30);
+      renderUsers(users);
+      document.getElementById("users-status").textContent = query ? `Поиск: ${query}` : "Последние зарегистрированные";
+    } catch (e) {
+      toast(e.detail || "Поиск пользователей недоступен", "error");
+    }
+  }
+
+  function resetSuccessText(resetUsername, resetAvatar) {
+    if (resetUsername && resetAvatar) return "Ник и фото сброшены";
+    if (resetUsername) return "Ник сброшен";
+    return "Фото сброшено";
+  }
+
+  function openProfileResetModal(userId) {
+    pendingResetUserId = userId;
+    document.getElementById("reset-username-checkbox").checked = false;
+    document.getElementById("reset-avatar-checkbox").checked = false;
+    document.getElementById("profile-reset-reason").value = "";
+    document.getElementById("profile-reset-error").style.display = "none";
+    document.getElementById("profile-reset-overlay").classList.add("show");
+    setTimeout(() => document.getElementById("reset-username-checkbox").focus(), 0);
+  }
+
+  function closeProfileResetModal() {
+    pendingResetUserId = null;
+    document.getElementById("profile-reset-overlay").classList.remove("show");
+  }
+
+  async function submitProfileResetModal() {
+    const resetUsername = document.getElementById("reset-username-checkbox").checked;
+    const resetAvatar = document.getElementById("reset-avatar-checkbox").checked;
+    const reason = document.getElementById("profile-reset-reason").value.trim().replace(/\s+/g, " ");
+    const error = document.getElementById("profile-reset-error");
+    if (!resetUsername && !resetAvatar) {
+      error.textContent = "Выбери ник, фото или оба пункта.";
+      error.style.display = "block";
+      return;
+    }
+    if (reason.length < 5) {
+      error.textContent = "Причина обязательна, минимум 5 символов.";
+      error.style.display = "block";
+      document.getElementById("profile-reset-reason").focus();
+      return;
+    }
+    error.style.display = "none";
+    try {
+      await API.adminResetProfile(pendingResetUserId, reason, { resetUsername, resetAvatar });
+      closeProfileResetModal();
+      toast(resetSuccessText(resetUsername, resetAvatar), "success");
+      await loadDashboard();
+    } catch (e) {
+      toast(e.detail || "Не удалось сбросить профиль", "error");
+    }
+  }
+
+  document.getElementById("user-search").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") searchUsers();
+  });
+  document.getElementById("profile-reset-overlay").addEventListener("click", (event) => {
+    if (event.target.id === "profile-reset-overlay") closeProfileResetModal();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeProfileResetModal();
+  });
+
+  async function initPage() {
+    currentUser = await API.bootstrapSession();
+    initNav("admin");
+    if (!currentUser?.is_admin) {
+      toast("Нужны права администратора", "error");
+      setTimeout(() => { window.location.href = "/feed"; }, 500);
+      return;
+    }
+    await loadDashboard();
+  }
+
+  initPage();
+</script>
+</body>
+</html>

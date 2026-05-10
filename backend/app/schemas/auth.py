@@ -51,6 +51,7 @@ class UserPublic(BaseModel):
     reputation: int
     tokens: int
     is_verified: bool
+    is_admin: bool = False
     created_at: datetime
     posts_count: int = 0
 

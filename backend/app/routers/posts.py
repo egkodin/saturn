@@ -68,7 +68,7 @@ def _validate_owned_post_image(image_url: Optional[str], user_id: int) -> None:
 
 def _serialize_post(post: Post, viewer: Optional[User] = None) -> PostOut:
     payload = PostOut.model_validate(post, from_attributes=True)
-    payload.comments_count = len(post.comments)
+    payload.comments_count = sum(1 for comment in post.comments if not comment.is_deleted)
     if viewer:
         payload.liked_by_me = any(like.user_id == viewer.id for like in post.post_likes)
     return payload
@@ -175,13 +175,18 @@ async def get_post(
             selectinload(Post.comments).selectinload(Comment.author),
             selectinload(Post.post_likes),
         )
-        .where(Post.id == post_id)
+        .where(Post.id == post_id, Post.is_published.is_(True))
     )
     post = result.scalar_one_or_none()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     payload = PostDetail.model_validate(post, from_attributes=True)
-    payload.comments_count = len(post.comments)
+    payload.comments = [
+        CommentOut.model_validate(comment, from_attributes=True)
+        for comment in post.comments
+        if not comment.is_deleted
+    ]
+    payload.comments_count = len(payload.comments)
     if current_user:
         payload.liked_by_me = any(like.user_id == current_user.id for like in post.post_likes)
     return payload
@@ -234,7 +239,7 @@ async def delete_post(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Post).where(Post.id == post_id))
+    result = await db.execute(select(Post).where(Post.id == post_id, Post.is_published.is_(True)))
     post = result.scalar_one_or_none()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
@@ -338,7 +343,7 @@ async def get_comments(post_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(
         select(Comment)
         .options(selectinload(Comment.author))
-        .where(Comment.post_id == post_id)
+        .where(Comment.post_id == post_id, Comment.is_deleted.is_(False))
         .order_by(Comment.created_at)
     )
     return result.scalars().all()

@@ -24,6 +24,9 @@ class Post(Base):
 
     likes: Mapped[int] = mapped_column(Integer, default=0)
     is_published: Mapped[bool] = mapped_column(Boolean, default=True)
+    moderation_reason: Mapped[Optional[str]] = mapped_column(Text)
+    moderated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    moderated_by_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
@@ -34,7 +37,7 @@ class Post(Base):
         onupdate=lambda: datetime.now(timezone.utc),
     )
 
-    author: Mapped["User"] = relationship("User", back_populates="posts")
+    author: Mapped["User"] = relationship("User", back_populates="posts", foreign_keys=[author_id])
     comments: Mapped[List["Comment"]] = relationship(
         "Comment",
         back_populates="post",
@@ -56,12 +59,16 @@ class Comment(Base):
     post_id: Mapped[int] = mapped_column(Integer, ForeignKey("posts.id", ondelete="CASCADE"), nullable=False)
     author_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    moderation_reason: Mapped[Optional[str]] = mapped_column(Text)
+    moderated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    moderated_by_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
 
     post: Mapped["Post"] = relationship("Post", back_populates="comments")
-    author: Mapped["User"] = relationship("User")
+    author: Mapped["User"] = relationship("User", foreign_keys=[author_id])
 
 
 class PostLike(Base):

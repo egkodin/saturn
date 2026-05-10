@@ -64,6 +64,7 @@ services:
       APP_ENV: ${APP_ENV:-development}
       DEBUG: ${DEBUG:-false}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ADMIN_USERNAMES: ${ADMIN_USERNAMES:-}
     ports:
       - "8000:8000"
     volumes:

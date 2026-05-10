@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Лента — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css?v=20260510-image-compress">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-admin">
 <style>
   .feed-layout {
     display:grid;
@@ -294,7 +294,7 @@
   <img id="post-image-lightbox-img" alt="Изображение поста">
 </div>
 
-<script src="/static/js/api.js?v=20260510-image-compress"></script>
+<script src="/static/js/api.js?v=20260510-admin"></script>
 <script>
   let skip = 0;
   const LIMIT = 20;
@@ -372,8 +372,10 @@
     const div = document.createElement("article");
     div.className = "post-card";
     div.dataset.id = post.id;
+    div.dataset.authorId = post.author.id;
     div.dataset.commentsCount = post.comments_count || 0;
     const isOwn = user && user.id === post.author.id;
+    const canModerate = user?.is_admin || isOwn;
     div.innerHTML = `
       <div class="post-header">
         <div style="display:flex; align-items:flex-start; gap:.75rem; min-width:0; flex:1">
@@ -388,7 +390,7 @@
         </div>
         <div class="post-head-actions">
           <div class="post-contribution">${contributionBadge(post, { micro: true })}</div>
-          ${isOwn ? `<button class="post-action post-action-corner" onclick="deletePost(${post.id})">Удалить</button>` : ""}
+          ${canModerate ? `<button class="post-action post-action-corner" onclick="deletePost(${post.id})">Удалить</button>` : ""}
         </div>
       </div>
       ${post.title ? `<h2 class="post-title"><a href="/post?id=${post.id}">${escHtml(post.title)}</a></h2>` : ""}
@@ -559,7 +561,7 @@
   function loadMore() { loadFeed(); }
 
   async function toggleLike(postId, btn) {
-    if (!API.isLoggedIn()) { window.location.href = "/login?v=20260510-image-compress"; return; }
+    if (!API.isLoggedIn()) { window.location.href = "/login?v=20260510-admin"; return; }
     try {
       const result = await API.toggleLike(postId);
       const liked = result.action === "liked";
@@ -572,15 +574,36 @@
   }
 
   async function deletePost(postId) {
+    const card = document.querySelector(`[data-id="${postId}"]`);
+    const postAuthorId = Number(card?.dataset.authorId || 0);
+    const useAdminDelete = Boolean(user?.is_admin);
+    let reason = "";
+    if (useAdminDelete) {
+      reason = await askModerationReason({
+        title: "Удалить пост?",
+        text: "Причина обязательна: автор получит уведомление с этим текстом.",
+        confirmLabel: "Удалить",
+      });
+      if (!reason) return;
+    }
     const approved = await confirmAction({
       title: "Удалить пост?",
-      text: "Публикация исчезнет из ленты и обсуждения. Это действие нельзя отменить.",
+      text: useAdminDelete
+        ? "Пост будет скрыт из ленты, действие попадёт в журнал модерации."
+        : "Публикация исчезнет из ленты и обсуждения. Это действие нельзя отменить.",
       confirmLabel: "Удалить",
     });
     if (!approved) return;
     try {
-      await API.deletePost(postId);
-      document.querySelector(`[data-id="${postId}"]`)?.remove();
+      if (useAdminDelete) {
+        await API.adminDeletePost(postId, reason);
+      } else if (user?.id === postAuthorId) {
+        await API.deletePost(postId);
+      } else {
+        toast("Недостаточно прав", "error");
+        return;
+      }
+      card?.remove();
       const list = document.getElementById("feed-list");
       if (!list.querySelector(".post-card")) {
         list.innerHTML = '<div class="empty">Лента пуста. Будь первым.</div>';
