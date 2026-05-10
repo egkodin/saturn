@@ -202,7 +202,7 @@ async def update_post(
     result = await db.execute(
         select(Post)
         .options(selectinload(Post.author), selectinload(Post.comments), selectinload(Post.post_likes))
-        .where(Post.id == post_id)
+        .where(Post.id == post_id, Post.is_published.is_(True))
     )
     post = result.scalar_one_or_none()
     if not post:
@@ -257,7 +257,7 @@ async def toggle_like(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Post).where(Post.id == post_id))
+    result = await db.execute(select(Post).where(Post.id == post_id, Post.is_published.is_(True)))
     post = result.scalar_one_or_none()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
@@ -312,7 +312,7 @@ async def add_comment(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Post).where(Post.id == post_id))
+    result = await db.execute(select(Post).where(Post.id == post_id, Post.is_published.is_(True)))
     post = result.scalar_one_or_none()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
@@ -336,7 +336,7 @@ async def add_comment(
 
 @router.get("/{post_id}/comments", response_model=list[CommentOut])
 async def get_comments(post_id: int, db: AsyncSession = Depends(get_db)):
-    post_exists = await db.execute(select(Post.id).where(Post.id == post_id))
+    post_exists = await db.execute(select(Post.id).where(Post.id == post_id, Post.is_published.is_(True)))
     if not post_exists.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Post not found")
 

@@ -51,11 +51,14 @@ class UserPublic(BaseModel):
     reputation: int
     tokens: int
     is_verified: bool
-    is_admin: bool = False
     created_at: datetime
     posts_count: int = 0
 
     model_config = {"from_attributes": True}
+
+
+class CurrentUserPublic(UserPublic):
+    is_admin: bool = False
 
 
 class UserUpdate(BaseModel):
@@ -69,10 +72,10 @@ class UserProfile(UserPublic):
 
 
 class AuthSessionResponse(BaseModel):
-    user: UserPublic
+    user: CurrentUserPublic
     token_type: str = "cookie"
 
 
 class SessionStatusResponse(BaseModel):
     authenticated: bool
-    user: Optional[UserPublic] = None
+    user: Optional[CurrentUserPublic] = None

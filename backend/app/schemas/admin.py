@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.auth import UserPublic
 
@@ -22,12 +22,11 @@ class ProfileModerationRequest(ModerationReason):
     reset_username: bool = False
     reset_avatar: bool = False
 
-    @field_validator("reset_avatar")
-    @classmethod
-    def require_at_least_one_target(cls, value: bool, info):
-        if not value and not info.data.get("reset_username"):
+    @model_validator(mode="after")
+    def require_at_least_one_target(self):
+        if not self.reset_username and not self.reset_avatar:
             raise ValueError("Choose username or avatar to reset")
-        return value
+        return self
 
 
 class AdminStats(BaseModel):
@@ -48,6 +47,7 @@ class AdminStats(BaseModel):
 class AdminUserOut(UserPublic):
     email: str
     is_active: bool
+    is_admin: bool = False
 
 
 class ModerationActionOut(BaseModel):

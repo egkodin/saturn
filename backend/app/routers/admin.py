@@ -288,3 +288,42 @@ async def reset_user_profile(
     )
     if old_avatar_path and old_avatar_path.exists():
         old_avatar_path.unlink(missing_ok=True)
+
+
+@router.post("/users/{user_id}/ban", status_code=204)
+async def ban_user(
+    user_id: int,
+    data: ModerationReason,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot ban yourself")
+    if user.is_admin:
+        raise HTTPException(status_code=400, detail="Admin users cannot be banned")
+    if not user.is_active:
+        raise HTTPException(status_code=409, detail="User is already banned")
+
+    user.is_active = False
+    db.add(user)
+    await _record_action(
+        db,
+        admin=admin,
+        target_type="user",
+        target_id=user.id,
+        target_user_id=user.id,
+        action="ban_user",
+        reason=data.reason,
+        snapshot=_trim_snapshot(f"@{user.username} / {user.display_name or ''} / {user.email}"),
+    )
+    await _notify_user(
+        db,
+        user_id=user.id,
+        title="Аккаунт заблокирован",
+        body=f"Причина: {data.reason}",
+        link=None,
+    )

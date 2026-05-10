@@ -301,6 +301,9 @@ const API = (() => {
         }),
       });
     },
+    async adminBanUser(userId, reason) {
+      return request(`/admin/users/${userId}/ban`, { method: "POST", body: JSON.stringify({ reason }) });
+    },
 
     getToken,
     getRefreshToken,

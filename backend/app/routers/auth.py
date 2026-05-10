@@ -32,6 +32,7 @@ from app.models.post import Post
 from app.models.user import User
 from app.schemas.auth import (
     AuthSessionResponse,
+    CurrentUserPublic,
     SessionStatusResponse,
     UserLogin,
     UserProfile,
@@ -76,6 +77,12 @@ async def _user_public(db: AsyncSession, user: User, *, is_me: bool = False) -> 
     return payload
 
 
+async def _current_user_public(db: AsyncSession, user: User) -> CurrentUserPublic:
+    payload = CurrentUserPublic.model_validate(user, from_attributes=True)
+    payload.posts_count = await _count_posts(db, user.id)
+    return payload
+
+
 async def _issue_session(response: Response, request: Request, db: AsyncSession, user: User) -> AuthSessionResponse:
     access_token, access_claims = create_access_token(user.id)
     refresh_token, refresh_claims = create_refresh_token(user.id)
@@ -89,7 +96,7 @@ async def _issue_session(response: Response, request: Request, db: AsyncSession,
         )
     except SecurityStateUnavailable as exc:
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-    return AuthSessionResponse(user=await _user_public(db, user), token_type="cookie")
+    return AuthSessionResponse(user=await _current_user_public(db, user), token_type="cookie")
 
 
 async def _revoke_cookie_token_if_present(
@@ -149,7 +156,7 @@ async def session_status(
 ):
     if not current_user:
         return SessionStatusResponse(authenticated=False, user=None)
-    return SessionStatusResponse(authenticated=True, user=await _user_public(db, current_user))
+    return SessionStatusResponse(authenticated=True, user=await _current_user_public(db, current_user))
 
 
 @router.post("/register", response_model=AuthSessionResponse, status_code=201)
@@ -317,7 +324,7 @@ async def refresh(
         )
     except SecurityStateUnavailable as exc:
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-    return AuthSessionResponse(user=await _user_public(db, user), token_type="cookie")
+    return AuthSessionResponse(user=await _current_user_public(db, user), token_type="cookie")
 
 
 @router.post("/logout", status_code=204)
@@ -332,12 +339,12 @@ async def logout(
     clear_auth_cookies(response)
 
 
-@router.get("/me", response_model=UserPublic)
+@router.get("/me", response_model=CurrentUserPublic)
 async def get_me(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    return await _user_public(db, current_user)
+    return await _current_user_public(db, current_user)
 
 
-@router.patch("/me", response_model=UserPublic)
+@router.patch("/me", response_model=CurrentUserPublic)
 async def update_me(
     data: UserUpdate,
     db: AsyncSession = Depends(get_db),
@@ -352,10 +359,10 @@ async def update_me(
     db.add(current_user)
     await db.flush()
     await db.refresh(current_user)
-    return await _user_public(db, current_user)
+    return await _current_user_public(db, current_user)
 
 
-@router.post("/me/avatar", response_model=UserPublic)
+@router.post("/me/avatar", response_model=CurrentUserPublic)
 async def upload_my_avatar(
     request: Request,
     response: Response,
@@ -400,7 +407,7 @@ async def upload_my_avatar(
     if old_avatar_path and old_avatar_path.exists() and old_avatar_path != destination:
         old_avatar_path.unlink(missing_ok=True)
 
-    return await _user_public(db, current_user)
+    return await _current_user_public(db, current_user)
 
 
 @router.get("/users/{username}", response_model=UserProfile)

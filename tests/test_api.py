@@ -303,6 +303,24 @@ async def test_admin_post_moderation_requires_reason_and_notifies_author(test_ap
         feed = await author.get("/api/posts/")
         assert feed.status_code == 200
         assert feed.json() == []
+        detail = await author.get(f"/api/posts/{post_id}")
+        assert detail.status_code == 404
+        comments = await author.get(f"/api/posts/{post_id}/comments")
+        assert comments.status_code == 404
+        add_comment = await author.post(
+            f"/api/posts/{post_id}/comments",
+            json={"content": "Hidden posts should stay closed"},
+            headers=await prime_csrf(author),
+        )
+        assert add_comment.status_code == 404
+        like = await author.post(f"/api/posts/{post_id}/like", headers=await prime_csrf(author))
+        assert like.status_code == 404
+        update = await author.patch(
+            f"/api/posts/{post_id}",
+            json={"content": "Edited after moderation"},
+            headers=await prime_csrf(author),
+        )
+        assert update.status_code == 404
         notifications = await author.get("/api/notifications/")
         assert notifications.status_code == 200
         assert notifications.json()[0]["title"] == "Пост удалён модератором"
@@ -344,6 +362,85 @@ async def test_admin_comment_moderation_hides_comment_and_notifies_author(test_a
         assert notifications.status_code == 200
         assert notifications.json()[0]["title"] == "Комментарий удалён модератором"
         assert "Оскорбление" in notifications.json()[0]["body"]
+
+
+async def test_admin_profile_reset_requires_selected_target(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as target:
+        target_response = await register_user(target, "profiletarget", "profiletarget@example.com")
+        target_id = target_response.json()["user"]["id"]
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
+        await register_user(admin, "profileadmin", "profileadmin@example.com")
+        await promote_to_admin(test_app, "profileadmin")
+        response = await admin.post(
+            f"/api/admin/users/{target_id}/reset-profile",
+            json={"reason": "Нарушение правил профиля"},
+            headers=await prime_csrf(admin),
+        )
+        assert response.status_code == 422
+
+
+async def test_admin_can_ban_user_and_banned_user_loses_access(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as target:
+        target_response = await register_user(target, "ban_target", "ban-target@example.com")
+        target_id = target_response.json()["user"]["id"]
+
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
+            await register_user(admin, "banadmin", "banadmin@example.com")
+            await promote_to_admin(test_app, "banadmin")
+            response = await admin.post(
+                f"/api/admin/users/{target_id}/ban",
+                json={"reason": "Систематическое нарушение правил"},
+                headers=await prime_csrf(admin),
+            )
+            assert response.status_code == 204
+
+            dashboard = await admin.get("/api/admin/dashboard")
+            assert dashboard.status_code == 200
+            assert any(action["action"] == "ban_user" for action in dashboard.json()["recent_actions"])
+
+        me = await target.get("/api/auth/me")
+        assert me.status_code == 403
+
+
+async def test_admin_ban_blocks_self_and_other_admins(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
+        admin_response = await register_user(admin, "ban_guard_admin", "ban-guard-admin@example.com")
+        await promote_to_admin(test_app, "ban_guard_admin")
+        admin_id = admin_response.json()["user"]["id"]
+
+        self_ban = await admin.post(
+            f"/api/admin/users/{admin_id}/ban",
+            json={"reason": "Нельзя банить самого себя"},
+            headers=await prime_csrf(admin),
+        )
+        assert self_ban.status_code == 400
+
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as other_admin:
+            other_response = await register_user(other_admin, "ban_guard_other", "ban-guard-other@example.com")
+            await promote_to_admin(test_app, "ban_guard_other")
+            other_admin_id = other_response.json()["user"]["id"]
+
+        other_admin_ban = await admin.post(
+            f"/api/admin/users/{other_admin_id}/ban",
+            json={"reason": "Нельзя банить другого администратора"},
+            headers=await prime_csrf(admin),
+        )
+        assert other_admin_ban.status_code == 400
+
+
+async def test_admin_flag_is_only_returned_for_current_user(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
+        await register_user(admin, "visibleadmin", "visibleadmin@example.com")
+        await promote_to_admin(test_app, "visibleadmin")
+
+        session = await admin.get("/api/auth/session")
+        assert session.status_code == 200
+        assert session.json()["user"]["is_admin"] is True
+
+        search = await admin.get("/api/search/", params={"q": "visibleadmin"})
+        assert search.status_code == 200
+        assert "is_admin" not in search.json()["users"][0]
 
 
 async def test_chat_room_validation(client: AsyncClient):
