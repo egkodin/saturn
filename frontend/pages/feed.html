@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Лента — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css?v=20260510-feed-center">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-image-compress">
 <style>
   .feed-layout {
     display:grid;
@@ -29,6 +29,31 @@
   .compose textarea { resize:none; min-height:120px; margin-bottom:.75rem; font-size:1rem; }
   .compose-actions, .search-actions, .post-footer, .stat-row { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
   .compose-tools { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; margin-bottom:.75rem; }
+  .image-icon-btn {
+    width:42px;
+    height:42px;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    border:1px solid rgba(255,255,255,.08);
+    border-radius:50%;
+    background:rgba(255,255,255,.025);
+    color:var(--gold);
+    cursor:pointer;
+  }
+  .image-icon-btn:hover {
+    border-color:rgba(214,186,120,.28);
+    background:rgba(214,186,120,.08);
+  }
+  .image-icon-btn svg {
+    width:20px;
+    height:20px;
+    fill:none;
+    stroke:currentColor;
+    stroke-width:1.8;
+    stroke-linecap:round;
+    stroke-linejoin:round;
+  }
   .post-image-preview {
     display:none;
     align-items:center;
@@ -205,8 +230,7 @@
     .compose, .search-card, .post-card { padding:1rem; }
     .search-input { grid-template-columns:1fr; }
     .compose-actions, .search-actions { flex-direction:column; align-items:stretch; }
-    .compose-tools { align-items:stretch; }
-    .compose-tools .btn-sm { width:100%; }
+    .compose-tools { align-items:center; }
     .post-header { align-items:center; }
     .post-footer { gap:1rem; justify-content:flex-start; }
     .post-actions-left { width:100%; }
@@ -224,14 +248,8 @@
 
     <main class="stack">
       <section class="search-card">
-        <div class="section-label">Поиск</div>
         <div class="search-input">
           <input type="search" id="search-query" placeholder="Найти пользователей и посты">
-          <button class="btn-sm" onclick="performSearch()">Искать</button>
-        </div>
-        <div class="search-actions" style="margin-top:.65rem">
-          <span class="search-hint">Ищи людей по нику и посты по заголовку или тексту</span>
-          <button class="btn-sm" onclick="clearSearch()">Сбросить</button>
         </div>
         <div class="search-results" id="search-results" style="display:none"></div>
       </section>
@@ -239,7 +257,6 @@
       <section class="compose" id="compose-box" style="display:none">
         <div class="section-label">Новый пост</div>
         <div class="form-group" style="margin-bottom:.5rem">
-          <input type="text" id="post-title" placeholder="Заголовок (необязательно)" style="margin-bottom:.5rem">
           <textarea id="post-content" placeholder="Что у тебя на уме?" maxlength="4000" oninput="updateCount()"></textarea>
         </div>
         <div class="post-image-preview" id="post-image-preview">
@@ -248,7 +265,13 @@
           <button class="post-image-remove" type="button" onclick="clearSelectedPostImage()" aria-label="Убрать изображение">×</button>
         </div>
         <div class="compose-tools">
-          <button class="btn-sm" type="button" onclick="document.getElementById('post-image-input').click()">Добавить изображение</button>
+          <button class="image-icon-btn" type="button" onclick="document.getElementById('post-image-input').click()" aria-label="Добавить изображение" title="Добавить изображение">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9Z"></path>
+              <path d="m7 15 3-3 2.4 2.4L14.8 12 18 15.2"></path>
+              <path d="M8.5 8.5h.01"></path>
+            </svg>
+          </button>
           <input type="file" id="post-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
         </div>
         <div class="compose-actions">
@@ -271,13 +294,16 @@
   <img id="post-image-lightbox-img" alt="Изображение поста">
 </div>
 
-<script src="/static/js/api.js?v=20260510-feed-center"></script>
+<script src="/static/js/api.js?v=20260510-image-compress"></script>
 <script>
   let skip = 0;
   const LIMIT = 20;
   let user = null;
   let selectedPostImageFile = null;
   let selectedPostImageUrl = null;
+  const POST_IMAGE_MAX_SOURCE_BYTES = 40 * 1024 * 1024;
+  const POST_IMAGE_MAX_UPLOAD_BYTES = 850 * 1024;
+  const POST_IMAGE_MAX_EDGE = 1600;
 
   function renderCurrentUser() {
     const sidebar = document.getElementById("user-sidebar");
@@ -316,7 +342,6 @@
   }
 
   async function submitPost() {
-    const title = document.getElementById("post-title").value.trim();
     const content = document.getElementById("post-content").value.trim();
     if (!content) { toast("Напиши что-нибудь", "error"); return; }
     try {
@@ -326,14 +351,13 @@
         imageUrl = uploaded.image_url;
       }
       const post = await API.createPost({
-        title,
+        title: "",
         content,
         image_url: imageUrl,
         ai_assisted: false,
         human_contribution: 100,
         ai_contribution: 0,
       });
-      document.getElementById("post-title").value = "";
       document.getElementById("post-content").value = "";
       clearSelectedPostImage();
       updateCount();
@@ -419,7 +443,63 @@
     if (preview) preview.classList.remove("show");
   }
 
-  function handlePostImageSelection(file) {
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes)) return "";
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
+  }
+
+  function loadImageForCompression(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(image);
+      };
+      image.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("Не удалось прочитать изображение"));
+      };
+      image.src = url;
+    });
+  }
+
+  function canvasToBlob(canvas, type, quality) {
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), type, quality);
+    });
+  }
+
+  async function compressPostImage(file) {
+    const image = await loadImageForCompression(file);
+    const scale = Math.min(1, POST_IMAGE_MAX_EDGE / Math.max(image.naturalWidth, image.naturalHeight));
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("Браузер не смог подготовить изображение");
+    ctx.fillStyle = "#0b0e14";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(image, 0, 0, width, height);
+
+    let bestBlob = null;
+    for (const quality of [0.82, 0.74, 0.66, 0.58, 0.5, 0.42]) {
+      const blob = await canvasToBlob(canvas, "image/webp", quality);
+      if (!blob) continue;
+      bestBlob = blob;
+      if (blob.size <= POST_IMAGE_MAX_UPLOAD_BYTES) break;
+    }
+    if (!bestBlob || bestBlob.size > POST_IMAGE_MAX_UPLOAD_BYTES) {
+      throw new Error("Изображение слишком большое даже после сжатия. Попробуй выбрать другое фото.");
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "post-image";
+    return new File([bestBlob], `${baseName}.webp`, { type: "image/webp" });
+  }
+
+  async function handlePostImageSelection(file) {
     if (!file) return;
     const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
     if (!allowed.includes(file.type)) {
@@ -427,18 +507,27 @@
       clearSelectedPostImage();
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      toast("Изображение должно быть не больше 10 МБ", "error");
+    if (file.size > POST_IMAGE_MAX_SOURCE_BYTES) {
+      toast("Исходное изображение должно быть не больше 40 МБ", "error");
       clearSelectedPostImage();
       return;
     }
 
     clearSelectedPostImage();
-    selectedPostImageFile = file;
-    selectedPostImageUrl = URL.createObjectURL(file);
-    document.getElementById("post-image-preview-img").src = selectedPostImageUrl;
-    document.getElementById("post-image-preview-name").textContent = file.name;
-    document.getElementById("post-image-preview").classList.add("show");
+    const previewName = document.getElementById("post-image-preview-name");
+    const preview = document.getElementById("post-image-preview");
+    previewName.textContent = "Сжимаем изображение...";
+    preview.classList.add("show");
+    try {
+      selectedPostImageFile = await compressPostImage(file);
+      selectedPostImageUrl = URL.createObjectURL(selectedPostImageFile);
+      document.getElementById("post-image-preview-img").src = selectedPostImageUrl;
+      previewName.textContent = `${selectedPostImageFile.name} · ${formatBytes(selectedPostImageFile.size)}`;
+      toast("Изображение сжато для публикации", "success");
+    } catch (error) {
+      toast(error.message || "Не удалось сжать изображение", "error");
+      clearSelectedPostImage();
+    }
   }
 
   function prependPost(post) {
@@ -470,7 +559,7 @@
   function loadMore() { loadFeed(); }
 
   async function toggleLike(postId, btn) {
-    if (!API.isLoggedIn()) { window.location.href = "/login?v=20260510-feed-center"; return; }
+    if (!API.isLoggedIn()) { window.location.href = "/login?v=20260510-image-compress"; return; }
     try {
       const result = await API.toggleLike(postId);
       const liked = result.action === "liked";

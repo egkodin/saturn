@@ -4,13 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Пост — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css?v=20260510-feed-center">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-image-compress">
 <style>
   .post-layout {
     display:grid;
-    grid-template-columns:minmax(0, 1fr) 320px;
+    grid-template-columns:minmax(0, 820px);
     gap:1.5rem;
     align-items:start;
+    justify-content:center;
   }
   .post-shell, .comments-shell, .side-shell {
     background:var(--card);
@@ -299,9 +300,6 @@
       </section>
     </main>
 
-    <aside class="side-shell" id="side-shell">
-      <div class="empty">Загрузка деталей...</div>
-    </aside>
   </div>
 </div>
 
@@ -310,7 +308,7 @@
   <img id="post-image-lightbox-img" alt="Изображение поста">
 </div>
 
-<script src="/static/js/api.js?v=20260510-feed-center"></script>
+<script src="/static/js/api.js?v=20260510-image-compress"></script>
 <script>
   let currentUser = null;
   let currentPost = null;
@@ -363,14 +361,6 @@
       image.addEventListener("click", () => openPostImageLightbox(post.image_url));
     }
 
-    document.getElementById("side-shell").innerHTML = `
-      <div class="section-label">Детали</div>
-      <div class="side-meta">
-        <div class="side-row"><span>Лайков</span><span id="side-like-count">${post.likes}</span></div>
-        <div class="side-row"><span>Комментариев</span><span id="side-comment-count">${post.comments_count || 0}</span></div>
-        <div class="side-row"><span>Автор</span><span>@${escHtml(post.author.username)}</span></div>
-      </div>
-    `;
   }
 
   function openPostImageLightbox(imageUrl) {
@@ -398,7 +388,7 @@
       wrap.innerHTML = `
         <div class="comment-form">
           <div style="color:var(--muted);line-height:1.75">Чтобы участвовать в обсуждении, войди в аккаунт.</div>
-          <a class="btn-primary-sm" href="/login?v=20260510-feed-center" style="width:max-content">Войти</a>
+          <a class="btn-primary-sm" href="/login?v=20260510-image-compress" style="width:max-content">Войти</a>
         </div>
       `;
       return;
@@ -461,7 +451,7 @@
 
   async function submitComment() {
     if (!currentUser || !currentPost) {
-      window.location.href = "/login?v=20260510-feed-center";
+      window.location.href = "/login?v=20260510-image-compress";
       return;
     }
 
@@ -484,7 +474,7 @@
 
   async function toggleLike() {
     if (!currentUser || !currentPost) {
-      window.location.href = "/login?v=20260510-feed-center";
+      window.location.href = "/login?v=20260510-image-compress";
       return;
     }
 
@@ -496,7 +486,6 @@
       document.getElementById("like-btn").classList.toggle("liked", liked);
       document.getElementById("like-symbol").textContent = liked ? "♥" : "♡";
       document.getElementById("like-count").textContent = result.likes;
-      document.getElementById("side-like-count").textContent = result.likes;
     } catch (e) {
       toast(e.detail || "Не удалось поставить лайк", "error");
     }
@@ -504,7 +493,7 @@
 
   async function deleteCurrentPost() {
     if (!currentUser || !currentPost) {
-      window.location.href = "/login?v=20260510-feed-center";
+      window.location.href = "/login?v=20260510-image-compress";
       return;
     }
     if (currentUser.id !== currentPost.author.id) {

@@ -1,4 +1,4 @@
-const SATURN_LOGIN_URL = "/login?v=20260510-feed-center";
+const SATURN_LOGIN_URL = "/login?v=20260510-image-compress";
 
 const API = (() => {
   const BASE = "/api";
