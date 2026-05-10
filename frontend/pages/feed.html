@@ -4,9 +4,22 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Лента — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-feed-center">
 <style>
-  .feed-layout { display:grid; grid-template-columns:300px minmax(0, 1fr) 270px; gap:1.5rem; align-items:start; }
+  .feed-layout {
+    display:grid;
+    grid-template-columns:minmax(0, 620px);
+    gap:1.5rem;
+    align-items:start;
+    justify-content:center;
+    position:relative;
+    margin:0 auto;
+  }
+  .feed-layout > .sidebar:first-child {
+    position:absolute;
+    right:calc(50% + 334px);
+    width:300px;
+  }
   .sidebar { display:grid; gap:1rem; align-content:start; }
   .stack { display:grid; gap:1.25rem; }
   #feed-list { display:grid; gap:1rem; }
@@ -65,7 +78,7 @@
   }
   .search-pill:hover { border-color:var(--brite); }
   .search-pill small { display:block; color:var(--dim); font-family:var(--ff-mono); font-size:.62rem; margin-top:.15rem; }
-  .post-card { display:grid; gap:1rem; padding:1.35rem; }
+  .post-card { display:grid; gap:.9rem; padding:1.25rem; }
   .post-header { display:flex; align-items:flex-start; justify-content:space-between; gap:.75rem; }
   .post-avatar {
     width:48px; height:48px; border-radius:50%; background:var(--surface); border:1px solid var(--border);
@@ -83,10 +96,10 @@
   .post-author-row { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
   .post-author-link, .mini-link { color:var(--txt); text-decoration:none; }
   .post-author-link:hover, .mini-link:hover { color:var(--gold); }
-  .post-title { font-family:var(--ff-sans); font-size:1.35rem; font-weight:700; line-height:1.2; }
+  .post-title { font-family:var(--ff-sans); font-size:1.35rem; font-weight:700; line-height:1.2; letter-spacing:-.02em; }
   .post-title a { color:inherit; text-decoration:none; }
   .post-title a:hover { color:var(--gold); }
-  .post-content { font-size:1rem; line-height:1.8; color:var(--muted); white-space:pre-wrap; word-break:break-word; }
+  .post-content { font-size:1rem; line-height:1.78; color:var(--muted); white-space:pre-wrap; word-break:break-word; }
   .post-image {
     display:block;
     width:100%;
@@ -140,13 +153,42 @@
     background:rgba(255,255,255,.02);
     line-height:1;
   }
-  .post-footer { padding-top:.95rem; border-top:1px solid rgba(255,255,255,.06); flex-wrap:wrap; justify-content:space-between; }
+  .post-footer { padding-top:.85rem; border-top:1px solid rgba(255,255,255,.06); flex-wrap:wrap; justify-content:space-between; }
   .post-actions-left { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; }
   .post-action {
-    display:inline-flex; align-items:center; gap:.4rem; color:var(--dim); background:none; border:none; cursor:pointer;
-    font-family:var(--ff-mono); font-size:.68rem; padding:.15rem 0;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    gap:.45rem;
+    min-height:36px;
+    padding:.48rem .78rem;
+    border:1px solid rgba(255,255,255,.08);
+    border-radius:999px;
+    background:rgba(255,255,255,.025);
+    color:var(--muted);
+    cursor:pointer;
+    text-decoration:none;
+    font-family:var(--ff-sans);
+    font-size:.78rem;
+    font-weight:700;
+    line-height:1;
   }
-  .post-action:hover, .post-action.liked { color:var(--gold); }
+  .post-action:hover, .post-action.liked {
+    color:var(--txt);
+    border-color:rgba(214,186,120,.28);
+    background:rgba(214,186,120,.08);
+  }
+  .post-action-symbol { color:var(--gold); font-size:.86rem; line-height:1; }
+  .post-action-count {
+    min-width:1.25rem;
+    padding:.12rem .38rem;
+    border-radius:999px;
+    background:rgba(255,255,255,.05);
+    color:var(--txt);
+    font-family:var(--ff-mono);
+    font-size:.66rem;
+    text-align:center;
+  }
   .sidebar-title { font-family:var(--ff-sans); font-size:.65rem; letter-spacing:.18em; text-transform:uppercase; color:var(--muted); margin-bottom:.85rem; }
   .stat-key { color:var(--muted); font-size:.9rem; }
   .load-more-wrap { padding-top:.35rem; }
@@ -156,6 +198,7 @@
   @media (max-width: 1024px) {
     .feed-layout { grid-template-columns:minmax(0,1fr); }
     .sidebar { display:none; }
+    .feed-layout > .sidebar:first-child { position:static; width:auto; }
   }
 
   @media (max-width: 640px) {
@@ -166,6 +209,8 @@
     .compose-tools .btn-sm { width:100%; }
     .post-header { align-items:center; }
     .post-footer { gap:1rem; justify-content:flex-start; }
+    .post-actions-left { width:100%; }
+    .post-action { flex:1 1 138px; min-height:42px; }
     .post-image { max-height:320px; }
   }
 </style>
@@ -218,14 +263,6 @@
       </div>
     </main>
 
-    <aside class="sidebar">
-      <div class="sidebar-card">
-        <div class="sidebar-title">Сеть</div>
-        <div class="stat-row"><span class="stat-key">Режим</span><span class="stat-val">beta</span></div>
-        <div class="stat-row"><span class="stat-key">Результатов в ленте</span><span class="stat-val" id="feed-count">0</span></div>
-        <div class="stat-row"><span class="stat-key">Комментариев в ленте</span><span class="stat-val" id="comments-count">0</span></div>
-      </div>
-    </aside>
   </div>
 </div>
 
@@ -234,7 +271,7 @@
   <img id="post-image-lightbox-img" alt="Изображение поста">
 </div>
 
-<script src="/static/js/api.js"></script>
+<script src="/static/js/api.js?v=20260510-feed-center"></script>
 <script>
   let skip = 0;
   const LIMIT = 20;
@@ -270,11 +307,7 @@
   }
 
   function updateStats() {
-    document.getElementById("feed-count").textContent = String(document.querySelectorAll(".post-card").length);
-    const commentsTotal = Array.from(document.querySelectorAll(".post-card")).reduce((sum, card) => {
-      return sum + Number(card.dataset.commentsCount || 0);
-    }, 0);
-    document.getElementById("comments-count").textContent = String(commentsTotal);
+    return;
   }
 
   function updateCount() {
@@ -340,10 +373,10 @@
       <div class="post-footer">
         <div class="post-actions-left">
           <button class="post-action ${post.liked_by_me ? "liked" : ""}" onclick="toggleLike(${post.id}, this)">
-            ♡ <span class="like-count">${post.likes}</span>
+            <span class="post-action-symbol like-symbol">${post.liked_by_me ? "♥" : "♡"}</span><span>Нравится</span><span class="like-count post-action-count">${post.likes}</span>
           </button>
           <a class="post-action" href="/post?id=${post.id}">
-            ◎ Комментарии <span>${post.comments_count || 0}</span>
+            <span class="post-action-symbol">◎</span><span>Комментарии</span><span class="post-action-count">${post.comments_count || 0}</span>
           </a>
         </div>
       </div>
@@ -437,11 +470,13 @@
   function loadMore() { loadFeed(); }
 
   async function toggleLike(postId, btn) {
-    if (!API.isLoggedIn()) { window.location.href = "/login"; return; }
+    if (!API.isLoggedIn()) { window.location.href = "/login?v=20260510-feed-center"; return; }
     try {
       const result = await API.toggleLike(postId);
+      const liked = result.action === "liked";
       btn.querySelector(".like-count").textContent = result.likes;
-      btn.classList.toggle("liked", result.action === "liked");
+      btn.querySelector(".like-symbol").textContent = liked ? "♥" : "♡";
+      btn.classList.toggle("liked", liked);
     } catch (e) {
       toast(e.detail || "Не удалось поставить лайк", "error");
     }
@@ -493,7 +528,7 @@
             <strong>${escHtml(item.title || "Без названия")}</strong>
             <small>${escHtml((item.content || "").slice(0, 90))}</small>
           </div>
-          <span class="search-hint">${item.likes} likes</span>
+          <span class="search-hint">${item.likes} лайков</span>
         </a>
       `);
       results.innerHTML = [...userItems, ...postItems].join("") || '<div class="panel-empty">Ничего не найдено</div>';

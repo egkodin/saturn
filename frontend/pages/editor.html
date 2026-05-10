@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ИИ-редактор — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-feed-center">
 <style>
   body.app-shell {
     overflow:hidden;
@@ -58,7 +58,7 @@
     background:rgba(255,255,255,.025);
     color:inherit;
     border-radius:24px;
-    padding:1rem;
+    padding:.95rem;
     cursor:pointer;
   }
   .session-item {
@@ -66,7 +66,7 @@
     grid-template-columns:minmax(0,1fr) auto;
     align-items:start;
     gap:.8rem;
-    min-height:92px;
+    min-height:88px;
   }
   .session-item.active, .session-item:hover, .version-card:hover {
     border-color:rgba(214,186,120,.24);
@@ -164,9 +164,31 @@
     line-height:1.88;
   }
   .editor-empty, .history-empty {
-    padding:2rem;
+    padding:1.6rem;
     text-align:center;
     color:var(--dim);
+  }
+  .editor-empty {
+    display:grid;
+    min-height:100%;
+    place-items:center;
+    background:
+      radial-gradient(circle at center, rgba(214,186,120,.06), transparent 34%),
+      linear-gradient(180deg, rgba(255,255,255,.02), rgba(255,255,255,.005));
+  }
+  .empty-card {
+    max-width:420px;
+    padding:1.4rem;
+    border:1px solid rgba(255,255,255,.07);
+    border-radius:26px;
+    background:rgba(255,255,255,.025);
+  }
+  .empty-card strong {
+    display:block;
+    margin:.35rem 0;
+    color:var(--txt);
+    font-family:var(--ff-sans);
+    font-size:1.08rem;
   }
   .contrib-display {
     display:flex;
@@ -282,15 +304,18 @@
     <div class="editor-toolbar">
       <input class="editor-title-input" id="editor-title" placeholder="Название документа" oninput="scheduleSave()">
       <div class="contrib-display" id="contrib-display" style="display:none">
-        <div class="contrib-seg"><div class="contrib-dot" style="background:var(--gold)"></div><span id="human-pct">0%</span> You</div>
-        <div class="contrib-seg"><div class="contrib-dot" style="background:var(--teal)"></div><span id="ai-pct">0%</span> AI</div>
+        <div class="contrib-seg"><div class="contrib-dot" style="background:var(--gold)"></div><span id="human-pct">0%</span> Человек</div>
+        <div class="contrib-seg"><div class="contrib-dot" style="background:var(--teal)"></div><span id="ai-pct">0%</span> ИИ</div>
       </div>
       <span class="save-status" id="save-status"></span>
       <button class="btn-primary-sm publish-btn" id="publish-btn" style="display:none" onclick="publishToFeed()">В ленту</button>
     </div>
     <div class="editor-empty" id="editor-empty">
-      <div style="font-size:2.5rem;opacity:.24">✦</div>
-      <div>Выбери сессию или создай новую, чтобы начать работу с ИИ.</div>
+      <div class="empty-card">
+        <div style="font-size:2.5rem;opacity:.24">✦</div>
+        <strong>Начни совместный документ</strong>
+        <div>Выбери сессию слева или создай новую, чтобы писать текст вместе с ИИ.</div>
+      </div>
     </div>
     <div class="editor-area" id="editor-area" style="display:none">
       <textarea class="editor-textarea" id="editor-content" placeholder="Начни писать..." oninput="scheduleSave()"></textarea>
@@ -322,7 +347,7 @@
   </aside>
 </div>
 
-<script src="/static/js/api.js"></script>
+<script src="/static/js/api.js?v=20260510-feed-center"></script>
 <script>
   let currentSession = null;
   let saveTimer = null;
@@ -344,7 +369,7 @@
           <article class="session-item ${currentSession?.id === session.id ? "active" : ""}">
             <button type="button" class="session-main" onclick="openSession(${session.id})" style="all:unset;cursor:pointer;display:block;min-width:0">
               <div class="session-name">${escHtml(session.title || "Без названия")}</div>
-              <div class="session-meta">AI ${aiPct}% · ${new Date(session.updated_at).toLocaleDateString("ru-RU")}</div>
+              <div class="session-meta">ИИ ${aiPct}% · ${new Date(session.updated_at).toLocaleDateString("ru-RU")}</div>
             </button>
             <div class="session-actions">
               <button type="button" class="icon-mini-btn" title="Удалить сессию" onclick="deleteSession(${session.id})">×</button>

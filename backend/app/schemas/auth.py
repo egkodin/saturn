@@ -70,3 +70,8 @@ class UserProfile(UserPublic):
 class AuthSessionResponse(BaseModel):
     user: UserPublic
     token_type: str = "cookie"
+
+
+class SessionStatusResponse(BaseModel):
+    authenticated: bool
+    user: Optional[UserPublic] = None

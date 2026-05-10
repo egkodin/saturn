@@ -32,6 +32,7 @@ from app.models.post import Post
 from app.models.user import User
 from app.schemas.auth import (
     AuthSessionResponse,
+    SessionStatusResponse,
     UserLogin,
     UserProfile,
     UserPublic,
@@ -139,6 +140,16 @@ def _resolve_old_avatar_path(avatar_url: Optional[str]) -> Optional[Path]:
 async def get_csrf_token(response: Response):
     ensure_csrf_cookie(response, issue_csrf_token())
     return {"status": "ok"}
+
+
+@router.get("/session", response_model=SessionStatusResponse)
+async def session_status(
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not current_user:
+        return SessionStatusResponse(authenticated=False, user=None)
+    return SessionStatusResponse(authenticated=True, user=await _user_public(db, current_user))
 
 
 @router.post("/register", response_model=AuthSessionResponse, status_code=201)

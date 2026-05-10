@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Войти — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-feed-center">
 <style>
   body {
     display:flex;
@@ -97,7 +97,7 @@
   </div>
 </div>
 
-<script src="/static/js/api.js"></script>
+<script src="/static/js/api.js?v=20260510-feed-center"></script>
 <script>
   API.bootstrapSession().then((user) => {
     if (user) window.location.href = "/feed";

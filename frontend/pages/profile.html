@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Профиль — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-feed-center">
 <style>
   .profile-layout {
     display:grid;
@@ -119,7 +119,7 @@
   }
   .profile-post {
     display:grid;
-    gap:.8rem;
+    gap:.85rem;
     padding:1.15rem;
     border-radius:24px;
     border:1px solid rgba(255,255,255,.06);
@@ -151,12 +151,21 @@
   }
   .profile-post-title a:hover { color:var(--gold); }
   .profile-post-meta {
+    display:flex;
+    align-items:center;
+    gap:.5rem;
+    flex-wrap:wrap;
     color:var(--dim);
     font-family:var(--ff-sans);
     font-size:.72rem;
     font-weight:600;
     letter-spacing:.04em;
     text-transform:uppercase;
+  }
+  .profile-post-meta span {
+    display:inline-flex;
+    align-items:center;
+    gap:.25rem;
   }
   .profile-post-content {
     color:var(--muted);
@@ -340,6 +349,7 @@
         <div style="display:flex;gap:.75rem;flex-wrap:wrap">
           <button class="btn-primary-sm" style="flex:1;min-width:180px" onclick="saveProfile()">Сохранить профиль</button>
           <button class="btn-sm" style="flex:1;min-width:180px" onclick="loadProfile()">Сбросить изменения</button>
+          <button class="btn-sm" style="flex:1;min-width:180px" onclick="API.logout()">Выйти из аккаунта</button>
         </div>
       </section>
     </aside>
@@ -381,7 +391,7 @@
   </div>
 </div>
 
-<script src="/static/js/api.js"></script>
+<script src="/static/js/api.js?v=20260510-feed-center"></script>
 <script>
   let currentUser = null;
   let cropState = {
@@ -438,7 +448,11 @@
             ${canManagePosts ? `<button class="btn-sm" type="button" onclick="deletePost(${post.id})">Удалить</button>` : ""}
           </div>
         </div>
-        <div class="profile-post-meta">${formatDate(post.created_at)} · ${post.likes} likes · ${post.comments_count || 0} comments</div>
+        <div class="profile-post-meta">
+          <span>${formatDate(post.created_at)}</span>
+          <span>${post.likes} лайков</span>
+          <span>${post.comments_count || 0} комментариев</span>
+        </div>
         <div class="profile-post-content">${escHtml((post.content || "").slice(0, 320))}${(post.content || "").length > 320 ? "..." : ""}</div>
         ${post.image_url ? `<img class="profile-post-image" src="${escHtml(post.image_url)}" alt="Изображение публикации" loading="lazy">` : ""}
       </article>
@@ -473,7 +487,7 @@
     const params = new URLSearchParams(window.location.search);
     const username = params.get("u") || me?.username;
     if (!username) {
-      window.location.href = "/login";
+      window.location.href = "/login?v=20260510-feed-center";
       return;
     }
 
@@ -514,7 +528,7 @@
 
   async function deletePost(postId) {
     if (!currentUser) {
-      window.location.href = "/login";
+      window.location.href = "/login?v=20260510-feed-center";
       return;
     }
     const approved = await confirmAction({

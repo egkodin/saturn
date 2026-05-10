@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Регистрация — Saturn</title>
-<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/app.css?v=20260510-feed-center">
 <style>
   body {
     display:flex;
@@ -84,10 +84,10 @@
   <div class="form-error" id="err-global" style="margin-bottom:.75rem"></div>
   <button class="btn-primary" id="register-btn" onclick="doRegister(event)">Войти в орбиту</button>
 
-  <div class="auth-footer">Уже есть аккаунт? <a href="/login">Войти</a></div>
+  <div class="auth-footer">Уже есть аккаунт? <a href="/login?v=20260510-feed-center">Войти</a></div>
 </div>
 
-<script src="/static/js/api.js"></script>
+<script src="/static/js/api.js?v=20260510-feed-center"></script>
 <script>
   API.bootstrapSession().then((user) => {
     if (user) window.location.href = "/feed";

@@ -1,3 +1,5 @@
+const SATURN_LOGIN_URL = "/login?v=20260510-feed-center";
+
 const API = (() => {
   const BASE = "/api";
   const LEGACY_ACCESS_TOKEN_KEY = "saturn_token";
@@ -117,7 +119,7 @@ const API = (() => {
       if (refreshed) return request(path, opts, false, redirectOnAuthFail);
       clearSession();
       if (redirectOnAuthFail) {
-        window.location.href = "/login";
+        window.location.href = SATURN_LOGIN_URL;
         return null;
       }
     }
@@ -140,7 +142,7 @@ const API = (() => {
       if (refreshed) return authenticatedFetch(path, opts, false, redirectOnAuthFail);
       clearSession();
       if (redirectOnAuthFail) {
-        window.location.href = "/login";
+        window.location.href = SATURN_LOGIN_URL;
         return null;
       }
     }
@@ -163,7 +165,7 @@ const API = (() => {
         await request("/auth/logout", { method: "POST" });
       } finally {
         clearSession();
-        window.location.href = "/login";
+        window.location.href = SATURN_LOGIN_URL;
       }
     },
     async me(options = {}) {
@@ -171,9 +173,19 @@ const API = (() => {
       setUser(me);
       return me;
     },
+    async session() {
+      const session = await request("/auth/session", {}, false, false);
+      if (session?.authenticated && session.user) {
+        setUser(session.user);
+      } else {
+        clearSession();
+      }
+      return session;
+    },
     async bootstrapSession() {
       try {
-        return await this.me({ redirectOnAuthFail: false });
+        const session = await this.session();
+        return session?.authenticated ? session.user : null;
       } catch {
         clearSession();
         return null;
@@ -373,7 +385,7 @@ function refreshRelativeTimestamps(root = document) {
 function accountBadge(type) {
   const map = {
     human: { label: "ЧЕЛОВЕК", color: "#c8a84b" },
-    ai: { label: "AI", color: "#2dd4bf" },
+    ai: { label: "ИИ", color: "#2dd4bf" },
     dao: { label: "DAO", color: "#a78bfa" },
   };
   const badge = map[type] || map.human;
@@ -466,12 +478,12 @@ function avatarMarkup(user, className = "avatar-shell") {
 }
 
 function readyPage() {
-  // Intentionally left blank: page transitions are immediate.
+  document.body.classList.add("page-ready");
 }
 
 function requireAuth() {
   if (!API.isLoggedIn()) {
-    window.location.href = "/login";
+    window.location.href = SATURN_LOGIN_URL;
     return false;
   }
   return true;
@@ -529,17 +541,20 @@ function initNav(activePage) {
       <a href="/feed" class="${activePage === "feed" ? "active" : ""}">Лента</a>
       <a href="/chat" class="${activePage === "chat" ? "active" : ""}">Чат</a>
       <a href="/editor" class="${activePage === "editor" ? "active" : ""}">Редактор</a>
-      ${user ? `<a href="/profile?u=${encodeURIComponent(user.username)}" class="${activePage === "profile" ? "active" : ""}">Профиль</a>` : ""}
     </div>
     <div class="nav-right">
       ${user ? `
         <button class="icon-btn" id="notifications-toggle" aria-label="Уведомления">
-          ⚡ <span class="notif-badge" id="notifications-badge" style="display:none"></span>
+          <span class="lightning-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false">
+              <path d="M13.4 2.5 5.7 13.2h5.1l-1.4 8.3 8.9-12.2h-5.4l.5-6.8Z"></path>
+            </svg>
+          </span>
+          <span class="notif-badge" id="notifications-badge" style="display:none"></span>
         </button>
         <a href="/profile?u=${encodeURIComponent(user.username)}" class="nav-user-link">${accountBadge(user.account_type)}<span>@${user.username}</span></a>
-        <button class="btn-sm" id="logout-btn">Выйти</button>
       ` : `
-        <a href="/login" class="btn-sm">Войти</a>
+        <a href="${SATURN_LOGIN_URL}" class="btn-sm">Войти</a>
         <a href="/register" class="btn-primary-sm">Регистрация</a>
       `}
     </div>
@@ -569,9 +584,6 @@ function initNav(activePage) {
       });
     });
   }
-
-  const logoutBtn = document.getElementById("logout-btn");
-  if (logoutBtn) logoutBtn.addEventListener("click", () => API.logout());
 
   const notificationsPanel = document.getElementById("notifications-panel");
   const notificationsToggle = document.getElementById("notifications-toggle");
