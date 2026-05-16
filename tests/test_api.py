@@ -1,13 +1,17 @@
+import io
 from pathlib import Path
 
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
+from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
+from starlette.datastructures import Headers
 
 from app.core.config import Settings, settings
-from app.core.security import get_websocket_token
+from app.core.security import get_websocket_token, require_valid_websocket_origin
 from app.models.user import User
+from app.services.uploads import save_limited_upload
 
 
 TEST_ORIGIN = "http://testserver"
@@ -267,6 +271,23 @@ async def test_search_returns_users_and_posts(client: AsyncClient):
     payload = response.json()
     assert payload["users"][0]["username"] == "saturn_nova"
     assert payload["posts"][0]["title"] == "Saturn Mission"
+
+
+async def test_user_posts_are_paginated(client: AsyncClient):
+    await register_user(client, "pager", "pager@example.com")
+    for index in range(3):
+        response = await client.post(
+            "/api/posts/",
+            json={"title": f"Post {index}", "content": f"Content {index}"},
+            headers=await prime_csrf(client),
+        )
+        assert response.status_code == 201
+
+    response = await client.get("/api/auth/users/pager/posts", params={"skip": 1, "limit": 1})
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload) == 1
+    assert payload[0]["title"] == "Post 1"
 
 
 async def test_admin_post_moderation_requires_reason_and_notifies_author(test_app):
@@ -626,6 +647,40 @@ def test_settings_require_strong_secret():
         Settings(_env_file=None, SECRET_KEY="short")
 
 
+def test_settings_reject_placeholder_secret():
+    with pytest.raises(ValueError):
+        Settings(
+            _env_file=None,
+            SECRET_KEY="replace-this-with-output-of-openssl-rand-hex-32",
+        )
+
+
+def test_production_cors_is_explicit_only():
+    prod_settings = Settings(
+        _env_file=None,
+        APP_ENV="production",
+        SECRET_KEY="x" * 32,
+        COOKIE_SECURE=True,
+        FRONTEND_URL="https://saturn.example",
+        FRONTEND_EXTRA_ORIGINS="https://admin.saturn.example",
+    )
+    assert prod_settings.cors_origins == [
+        "https://saturn.example",
+        "https://admin.saturn.example",
+    ]
+    assert "http://localhost" not in prod_settings.cors_origins
+
+
+def test_production_requires_secure_cookies():
+    with pytest.raises(ValueError):
+        Settings(
+            _env_file=None,
+            APP_ENV="production",
+            SECRET_KEY="x" * 32,
+            COOKIE_SECURE=False,
+        )
+
+
 def test_nginx_security_headers_are_configured():
     repo_root = Path(__file__).resolve().parent.parent
     config = (repo_root / "nginx" / "nginx.conf").read_text(encoding="utf-8")
@@ -633,3 +688,85 @@ def test_nginx_security_headers_are_configured():
     assert "X-Content-Type-Options" in config
     assert "Content-Security-Policy" in config
     assert "Strict-Transport-Security" in config
+    assert "client_max_body_size 12m" in config
+
+
+def test_websocket_origin_validation_rejects_untrusted_origin():
+    websocket = type(
+        "DummyWebSocket",
+        (),
+        {
+            "headers": Headers(
+                {
+                    "origin": "https://evil.example",
+                    "host": "testserver",
+                }
+            ),
+            "url": type("DummyURL", (), {"scheme": "ws"})(),
+        },
+    )()
+    with pytest.raises(HTTPException):
+        require_valid_websocket_origin(websocket)
+
+
+async def test_save_limited_upload_accepts_valid_small_image(tmp_path: Path):
+    destination = tmp_path / "image.png"
+    upload = UploadFile(
+        file=io.BytesIO(b"\x89PNG\r\n\x1a\nok"),
+        filename="image.png",
+        headers=Headers({"content-type": "image/png"}),
+    )
+
+    await save_limited_upload(
+        upload,
+        destination=destination,
+        max_bytes=64,
+        allowed_types={"image/png": ".png"},
+        looks_like_declared_type=lambda payload, content_type: payload.startswith(b"\x89PNG\r\n\x1a\n"),
+        invalid_type_detail="bad type",
+        empty_detail="empty",
+        too_large_detail="too large",
+        invalid_format_detail="bad format",
+    )
+
+    assert destination.read_bytes() == b"\x89PNG\r\n\x1a\nok"
+
+
+async def test_save_limited_upload_rejects_oversized_file(tmp_path: Path):
+    destination = tmp_path / "image.png"
+    upload = UploadFile(
+        file=io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"x" * 32),
+        filename="image.png",
+        headers=Headers({"content-type": "image/png"}),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await save_limited_upload(
+            upload,
+            destination=destination,
+            max_bytes=8,
+            allowed_types={"image/png": ".png"},
+            looks_like_declared_type=lambda payload, content_type: payload.startswith(b"\x89PNG\r\n\x1a\n"),
+            invalid_type_detail="bad type",
+            empty_detail="empty",
+            too_large_detail="too large",
+            invalid_format_detail="bad format",
+        )
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "too large"
+    assert not destination.exists()
+
+
+async def test_notifications_limit_is_bounded(client: AsyncClient):
+    await register_user(client, "notify_limit", "notify-limit@example.com")
+    response = await client.get("/api/notifications/", params={"limit": 101})
+    assert response.status_code == 422
+
+
+def test_editor_stream_parser_buffers_split_sse_lines():
+    repo_root = Path(__file__).resolve().parent.parent
+    source = (repo_root / "frontend" / "pages" / "editor.html").read_text(encoding="utf-8")
+    assert "let pendingLine = \"\";" in source
+    assert "pendingLine = lines.pop() || \"\";" in source
+    assert "await handleStreamLine(pendingLine);" in source

@@ -26,7 +26,6 @@ def _build_url() -> str:
     return settings.database_url
 
 
-# Глобальные переменные — заполняются в create_tables()
 _engine: Optional[AsyncEngine] = None
 _SessionLocal: Optional[async_sessionmaker[AsyncSession]] = None
 
@@ -67,96 +66,13 @@ async def get_db():
             await session.close()
 
 
-async def create_tables():
-    from app.models import collab, message, moderation, notification, post, user  # noqa
-
+async def check_database_connection():
     for attempt in range(1, 16):
         try:
             logger.info("Connecting to database (attempt %s/15)", attempt)
             engine = get_engine()
-            async with engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
-                dialect = conn.engine.dialect.name
-                if dialect == "postgresql":
-                    await conn.execute(
-                        text("UPDATE users SET account_type = 'human' WHERE account_type::text = 'hybrid'")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS image_url VARCHAR(512)")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE messages ADD COLUMN IF NOT EXISTS deleted_for_all_at TIMESTAMP WITH TIME ZONE")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS image_url VARCHAR(512)")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS moderation_reason TEXT")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS moderated_at TIMESTAMP WITH TIME ZONE")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE posts ADD COLUMN IF NOT EXISTS moderated_by_id INTEGER REFERENCES users(id)")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT false")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS moderation_reason TEXT")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS moderated_at TIMESTAMP WITH TIME ZONE")
-                    )
-                    await conn.execute(
-                        text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS moderated_by_id INTEGER REFERENCES users(id)")
-                    )
-                    await conn.execute(
-                        text(
-                            "CREATE TABLE IF NOT EXISTS moderation_actions ("
-                            "id SERIAL PRIMARY KEY, "
-                            "admin_id INTEGER NOT NULL REFERENCES users(id), "
-                            "target_type VARCHAR(40) NOT NULL, "
-                            "target_id INTEGER NOT NULL, "
-                            "target_user_id INTEGER REFERENCES users(id), "
-                            "action VARCHAR(40) NOT NULL, "
-                            "reason TEXT NOT NULL, "
-                            "snapshot TEXT, "
-                            "created_at TIMESTAMP WITH TIME ZONE NOT NULL"
-                            ")"
-                        )
-                    )
-                    for username in settings.admin_usernames:
-                        await conn.execute(
-                            text("UPDATE users SET is_admin = true WHERE username = :username"),
-                            {"username": username},
-                        )
-                    await conn.execute(
-                        text(
-                            "CREATE TABLE IF NOT EXISTS message_deletions ("
-                            "id SERIAL PRIMARY KEY, "
-                            "message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, "
-                            "user_id INTEGER NOT NULL REFERENCES users(id), "
-                            "created_at TIMESTAMP WITH TIME ZONE NOT NULL, "
-                            "CONSTRAINT uq_message_deletions_message_user UNIQUE (message_id, user_id)"
-                            ")"
-                        )
-                    )
-                await conn.execute(
-                    text(
-                        "CREATE UNIQUE INDEX IF NOT EXISTS idx_post_likes_post_user_unique "
-                        "ON post_likes (post_id, user_id)"
-                    )
-                )
-                await conn.execute(
-                    text(
-                        "CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_room_members_room_user_unique "
-                        "ON chat_room_members (room_id, user_id)"
-                    )
-                )
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
             logger.info("Database connection ready")
             return
         except Exception as e:
@@ -164,3 +80,16 @@ async def create_tables():
             if attempt == 15:
                 raise
             await asyncio.sleep(4)
+
+
+async def apply_configured_admins() -> None:
+    if not settings.admin_usernames:
+        return
+    engine = get_engine()
+    async with engine.begin() as conn:
+        for username in settings.admin_usernames:
+            await conn.execute(
+                text("UPDATE users SET is_admin = true WHERE username = :username"),
+                {"username": username},
+            )
+    logger.info("Configured admin usernames applied")

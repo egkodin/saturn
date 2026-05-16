@@ -8,6 +8,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
+PLACEHOLDER_SECRET_KEYS = {
+    "your-super-secret-jwt-key-change-in-production-min-32-chars",
+    "replace-with-random-string-at-least-32-chars",
+    "replace-this-with-output-of-openssl-rand-hex-32",
+    "change-me-change-me-change-me-change-me",
+}
 
 
 class Settings(BaseSettings):
@@ -73,14 +79,17 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> list[str]:
-        base_origins = [
-            self.FRONTEND_URL,
-            "http://localhost",
-            "http://localhost:80",
-            "http://localhost:3000",
-            "http://127.0.0.1",
-            "http://127.0.0.1:3000",
-        ]
+        base_origins = [self.FRONTEND_URL]
+        if self.APP_ENV != "production":
+            base_origins.extend(
+                [
+                    "http://localhost",
+                    "http://localhost:80",
+                    "http://localhost:3000",
+                    "http://127.0.0.1",
+                    "http://127.0.0.1:3000",
+                ]
+            )
         extra_origins = [
             origin.strip()
             for origin in self.FRONTEND_EXTRA_ORIGINS.split(",")
@@ -117,6 +126,10 @@ class Settings(BaseSettings):
     def validate_security(self) -> "Settings":
         if not self.SECRET_KEY or len(self.SECRET_KEY) < 32:
             raise ValueError("SECRET_KEY must be set to a strong value at least 32 characters long")
+        if self.SECRET_KEY.strip().lower() in PLACEHOLDER_SECRET_KEYS:
+            raise ValueError("SECRET_KEY must not use a documented placeholder value")
+        if self.APP_ENV == "production" and not self.COOKIE_SECURE:
+            raise ValueError("COOKIE_SECURE must be enabled when APP_ENV is 'production'")
         if self.COOKIE_SAMESITE == "none" and not self.COOKIE_SECURE:
             raise ValueError("COOKIE_SECURE must be enabled when COOKIE_SAMESITE is 'none'")
         return self

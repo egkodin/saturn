@@ -18,6 +18,7 @@ from app.models.user import User
 from app.schemas.post import CommentCreate, CommentOut, PostCreate, PostDetail, PostOut, PostUpdate
 from app.services.notifications import create_notification
 from app.services.rate_limit import apply_rate_limit_headers, enforce_rate_limit
+from app.services.uploads import save_limited_upload
 
 router = APIRouter(prefix="/posts", tags=["posts"])
 
@@ -66,12 +67,57 @@ def _validate_owned_post_image(image_url: Optional[str], user_id: int) -> None:
         raise HTTPException(status_code=403, detail="You can only attach images you uploaded")
 
 
-def _serialize_post(post: Post, viewer: Optional[User] = None) -> PostOut:
+def _serialize_post(
+    post: Post,
+    *,
+    comments_count: int = 0,
+    liked_by_me: bool = False,
+) -> PostOut:
     payload = PostOut.model_validate(post, from_attributes=True)
-    payload.comments_count = sum(1 for comment in post.comments if not comment.is_deleted)
-    if viewer:
-        payload.liked_by_me = any(like.user_id == viewer.id for like in post.post_likes)
+    payload.comments_count = comments_count
+    payload.liked_by_me = liked_by_me
     return payload
+
+
+async def _comment_counts_by_post(db: AsyncSession, post_ids: list[int]) -> dict[int, int]:
+    if not post_ids:
+        return {}
+    result = await db.execute(
+        select(Comment.post_id, func.count(Comment.id))
+        .where(Comment.post_id.in_(post_ids), Comment.is_deleted.is_(False))
+        .group_by(Comment.post_id)
+    )
+    return {int(post_id): int(count) for post_id, count in result.all()}
+
+
+async def _liked_post_ids(db: AsyncSession, post_ids: list[int], viewer: Optional[User]) -> set[int]:
+    if not post_ids or not viewer:
+        return set()
+    result = await db.execute(
+        select(PostLike.post_id).where(
+            PostLike.post_id.in_(post_ids),
+            PostLike.user_id == viewer.id,
+        )
+    )
+    return {int(post_id) for post_id in result.scalars().all()}
+
+
+async def serialize_posts_with_flags(
+    db: AsyncSession,
+    posts: list[Post],
+    viewer: Optional[User] = None,
+) -> list[PostOut]:
+    post_ids = [post.id for post in posts]
+    comment_counts = await _comment_counts_by_post(db, post_ids)
+    liked_ids = await _liked_post_ids(db, post_ids, viewer)
+    return [
+        _serialize_post(
+            post,
+            comments_count=comment_counts.get(post.id, 0),
+            liked_by_me=post.id in liked_ids,
+        )
+        for post in posts
+    ]
 
 
 @router.get("/", response_model=list[PostOut])
@@ -85,8 +131,6 @@ async def get_feed(
         select(Post)
         .options(
             selectinload(Post.author),
-            selectinload(Post.comments),
-            selectinload(Post.post_likes),
         )
         .where(Post.is_published.is_(True))
         .order_by(desc(Post.created_at))
@@ -94,7 +138,7 @@ async def get_feed(
         .limit(limit)
     )
     posts = result.scalars().all()
-    return [_serialize_post(post, current_user) for post in posts]
+    return await serialize_posts_with_flags(db, posts, current_user)
 
 
 @router.post("/", response_model=PostOut, status_code=201)
@@ -118,8 +162,8 @@ async def create_post(
     )
     db.add(post)
     await db.flush()
-    await db.refresh(post, ["author", "comments", "post_likes"])
-    return _serialize_post(post, current_user)
+    await db.refresh(post, ["author"])
+    return _serialize_post(post)
 
 
 @router.post("/images")
@@ -143,21 +187,22 @@ async def upload_post_image(
     if file.content_type not in ALLOWED_POST_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG, WEBP и GIF")
 
-    payload = await file.read()
-    if not payload:
-        raise HTTPException(status_code=400, detail="Файл пустой")
-    if len(payload) > settings.MAX_POST_IMAGE_UPLOAD_BYTES:
-        raise HTTPException(status_code=400, detail="Изображение слишком большое")
-    if not _looks_like_declared_image(payload, file.content_type):
-        raise HTTPException(status_code=400, detail="Файл не похож на выбранный формат изображения")
-
     images_dir = settings.media_path / "posts"
-    images_dir.mkdir(parents=True, exist_ok=True)
 
     extension = ALLOWED_POST_IMAGE_TYPES[file.content_type]
     filename = f"{current_user.id}-{uuid4().hex}{extension}"
     destination = images_dir / filename
-    destination.write_bytes(payload)
+    await save_limited_upload(
+        file,
+        destination=destination,
+        max_bytes=settings.MAX_POST_IMAGE_UPLOAD_BYTES,
+        allowed_types=ALLOWED_POST_IMAGE_TYPES,
+        looks_like_declared_type=_looks_like_declared_image,
+        invalid_type_detail="Поддерживаются только JPG, PNG, WEBP и GIF",
+        empty_detail="Файл пустой",
+        too_large_detail="Изображение слишком большое",
+        invalid_format_detail="Файл не похож на выбранный формат изображения",
+    )
 
     return {"image_url": f"/api/media/posts/{filename}"}
 
@@ -201,7 +246,7 @@ async def update_post(
 ):
     result = await db.execute(
         select(Post)
-        .options(selectinload(Post.author), selectinload(Post.comments), selectinload(Post.post_likes))
+        .options(selectinload(Post.author))
         .where(Post.id == post_id, Post.is_published.is_(True))
     )
     post = result.scalar_one_or_none()
@@ -229,8 +274,8 @@ async def update_post(
             old_image_path.unlink(missing_ok=True)
     db.add(post)
     await db.flush()
-    await db.refresh(post, ["author", "comments", "post_likes"])
-    return _serialize_post(post, current_user)
+    await db.refresh(post, ["author"])
+    return (await serialize_posts_with_flags(db, [post], current_user))[0]
 
 
 @router.delete("/{post_id}", status_code=204)

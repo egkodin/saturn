@@ -36,11 +36,17 @@ cp .env.example .env
 
 ```env
 POSTGRES_PASSWORD=your_password
-SECRET_KEY=replace-with-random-string-at-least-32-chars
+SECRET_KEY=<результат команды openssl rand -hex 32>
 AI_PROVIDER=zveno
 AI_API_KEY=sk-...
 AI_MODEL=vendor/model
 AI_BASE_URL=https://api.zveno.ai/v1/chat/completions
+```
+
+Сгенерировать ключ можно так:
+
+```bash
+openssl rand -hex 32
 ```
 
 ### 2. Запусти проект
@@ -141,7 +147,7 @@ pytest
 - Документы редактора сохраняют версионную историю в `collab_document_versions`.
 - Уведомления хранятся в отдельной таблице и доступны через `/api/notifications`.
 - Поиск отдает объединённый ответ через `/api/search`.
-- Docker-старт больше не выполняет `alembic upgrade head` автоматически: приложение поднимается на текущей схеме, а миграции запускаются отдельно, когда это действительно нужно.
+- Docker-старт выполняет `alembic upgrade head` перед запуском backend, а само приложение при старте только проверяет доступность базы и больше не меняет схему через `create_all`/ручные DDL.
 
 ## CI
 
