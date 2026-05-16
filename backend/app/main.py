@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.core.security import ensure_csrf_cookie, issue_csrf_token, require_valid_csrf, require_valid_origin
-from app.db.database import create_tables
+from app.db.database import apply_configured_admins, check_database_connection
 from app.routers import admin, auth, chat, collab, notifications, posts, search
 from app.services.security_state import build_default_security_state
 
@@ -32,7 +32,8 @@ def _is_unsafe_api_request(request: Request) -> bool:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.security_state = build_default_security_state()
-    await create_tables()
+    await check_database_connection()
+    await apply_configured_admins()
     logger.info("Saturn API v%s online", settings.APP_VERSION)
     try:
         yield

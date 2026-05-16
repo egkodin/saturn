@@ -183,13 +183,24 @@ def normalized_origin(value: str) -> str:
 
 
 def trusted_origins_for_request(request: Request) -> set[str]:
-    current_origin = normalized_origin(str(request.base_url).rstrip("/"))
     configured = {
         normalized_origin(origin)
         for origin in settings.cors_origins
         if origin.strip()
     }
-    configured.add(current_origin)
+    if settings.APP_ENV != "production":
+        configured.add(normalized_origin(str(request.base_url).rstrip("/")))
+    return configured
+
+
+def trusted_origins_for_host(host_url: str) -> set[str]:
+    configured = {
+        normalized_origin(origin)
+        for origin in settings.cors_origins
+        if origin.strip()
+    }
+    if settings.APP_ENV != "production":
+        configured.add(normalized_origin(host_url.rstrip("/")))
     return configured
 
 
@@ -212,6 +223,20 @@ def extract_origin_or_referer(request: Request) -> str:
 def require_valid_origin(request: Request) -> None:
     request_origin = extract_origin_or_referer(request)
     if request_origin not in trusted_origins_for_request(request):
+        raise HTTPException(status_code=403, detail="Origin validation failed")
+
+
+def require_valid_websocket_origin(websocket: WebSocket) -> None:
+    origin = websocket.headers.get("origin")
+    if not origin:
+        raise HTTPException(status_code=403, detail="Origin validation failed")
+    try:
+        request_origin = normalized_origin(origin)
+        scheme = "https" if websocket.url.scheme == "wss" else "http"
+        host_origin = normalized_origin(f"{scheme}://{websocket.headers.get('host', '')}")
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="Origin validation failed") from exc
+    if request_origin not in trusted_origins_for_host(host_origin):
         raise HTTPException(status_code=403, detail="Origin validation failed")
 
 

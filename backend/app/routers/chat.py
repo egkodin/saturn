@@ -18,6 +18,7 @@ from app.core.security import (
     get_current_user,
     get_current_user_ws,
     get_websocket_token,
+    require_valid_websocket_origin,
 )
 from app.db.database import get_db, get_session_local
 from app.models.message import ChatRoom, ChatRoomMember, Message, MessageDeletion
@@ -27,6 +28,7 @@ from app.schemas.auth import UserPublic
 from app.schemas.chat import MessageOut, RoomCreate, RoomMembersAdd, RoomOut, RoomUpdate
 from app.services.notifications import create_notification
 from app.services.rate_limit import apply_rate_limit_headers, enforce_rate_limit
+from app.services.uploads import save_limited_upload
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 security_logger = get_logger("app.security")
@@ -426,22 +428,23 @@ async def upload_chat_image(
     if file.content_type not in ALLOWED_CHAT_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG, WEBP и GIF")
 
-    payload = await file.read()
-    if not payload:
-        raise HTTPException(status_code=400, detail="Файл пустой")
-    if len(payload) > settings.MAX_CHAT_IMAGE_UPLOAD_BYTES:
-        raise HTTPException(status_code=400, detail="Изображение слишком большое")
-    if not _looks_like_declared_image(payload, file.content_type):
-        raise HTTPException(status_code=400, detail="Файл не похож на выбранный формат изображения")
-
     _cleanup_expired_temp_chat_uploads()
     temp_dir = _chat_private_dir("tmp", str(current_user.id))
-    temp_dir.mkdir(parents=True, exist_ok=True)
 
     extension = ALLOWED_CHAT_IMAGE_TYPES[file.content_type]
     upload_token = f"{room_id}-{uuid4().hex}{extension}"
     destination = temp_dir / upload_token
-    destination.write_bytes(payload)
+    await save_limited_upload(
+        file,
+        destination=destination,
+        max_bytes=settings.MAX_CHAT_IMAGE_UPLOAD_BYTES,
+        allowed_types=ALLOWED_CHAT_IMAGE_TYPES,
+        looks_like_declared_type=_looks_like_declared_image,
+        invalid_type_detail="Поддерживаются только JPG, PNG, WEBP и GIF",
+        empty_detail="Файл пустой",
+        too_large_detail="Изображение слишком большое",
+        invalid_format_detail="Файл не похож на выбранный формат изображения",
+    )
 
     return {"upload_token": upload_token}
 
@@ -518,6 +521,13 @@ async def websocket_chat(
     websocket: WebSocket,
     room_id: int,
 ):
+    try:
+        require_valid_websocket_origin(websocket)
+    except HTTPException:
+        security_logger.warning("WebSocket origin denied for room=%s client=%s", room_id, websocket.client)
+        await websocket.close(code=4003)
+        return
+
     session_factory = getattr(websocket.app.state, "session_local", get_session_local())
     async with session_factory() as db:
         ws_token = get_websocket_token(websocket)

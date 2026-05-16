@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Optional, Union
 from uuid import uuid4
 
-from fastapi import APIRouter, Cookie, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Cookie, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -43,6 +43,7 @@ from app.schemas.auth import (
 from app.schemas.post import PostOut
 from app.services.rate_limit import apply_rate_limit_headers, enforce_rate_limit, get_client_ip
 from app.services.security_state import SecurityStateUnavailable
+from app.services.uploads import save_limited_upload
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -52,6 +53,16 @@ ALLOWED_AVATAR_TYPES = {
     "image/png": ".png",
     "image/webp": ".webp",
 }
+
+
+def _looks_like_declared_image(payload: bytes, content_type: str) -> bool:
+    if content_type == "image/jpeg":
+        return payload.startswith(b"\xff\xd8\xff")
+    if content_type == "image/png":
+        return payload.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/webp":
+        return len(payload) >= 12 and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP"
+    return False
 
 
 async def _count_posts(db: AsyncSession, user_id: int) -> int:
@@ -122,14 +133,6 @@ async def _revoke_cookie_token_if_present(
         return
     except SecurityStateUnavailable as exc:
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-
-
-async def _post_with_flags(db: AsyncSession, post: Post, viewer: Optional[User] = None) -> PostOut:
-    payload = PostOut.model_validate(post, from_attributes=True)
-    payload.comments_count = sum(1 for comment in post.comments if not comment.is_deleted)
-    if viewer:
-        payload.liked_by_me = any(like.user_id == viewer.id for like in post.post_likes)
-    return payload
 
 
 def _resolve_old_avatar_path(avatar_url: Optional[str]) -> Optional[Path]:
@@ -384,20 +387,23 @@ async def upload_my_avatar(
     if file.content_type not in ALLOWED_AVATAR_TYPES:
         raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG и WEBP")
 
-    payload = await file.read()
-    if not payload:
-        raise HTTPException(status_code=400, detail="Файл пустой")
-    if len(payload) > settings.MAX_AVATAR_UPLOAD_BYTES:
-        raise HTTPException(status_code=400, detail="Файл слишком большой")
-
     avatars_dir = settings.media_path / "avatars"
-    avatars_dir.mkdir(parents=True, exist_ok=True)
 
     old_avatar_path = _resolve_old_avatar_path(current_user.avatar_url)
     extension = ALLOWED_AVATAR_TYPES[file.content_type]
     filename = f"{current_user.id}-{uuid4().hex}{extension}"
     destination = avatars_dir / filename
-    destination.write_bytes(payload)
+    await save_limited_upload(
+        file,
+        destination=destination,
+        max_bytes=settings.MAX_AVATAR_UPLOAD_BYTES,
+        allowed_types=ALLOWED_AVATAR_TYPES,
+        looks_like_declared_type=_looks_like_declared_image,
+        invalid_type_detail="Поддерживаются только JPG, PNG и WEBP",
+        empty_detail="Файл пустой",
+        too_large_detail="Файл слишком большой",
+        invalid_format_detail="Файл не похож на выбранный формат изображения",
+    )
 
     current_user.avatar_url = f"/api/media/avatars/{filename}"
     db.add(current_user)
@@ -426,9 +432,13 @@ async def get_user_profile(
 @router.get("/users/{username}/posts", response_model=list[PostOut])
 async def get_user_posts(
     username: str,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
 ):
+    from app.routers.posts import serialize_posts_with_flags
+
     user_result = await db.execute(select(User).where(User.username == username.lower()))
     user = user_result.scalar_one_or_none()
     if not user:
@@ -438,11 +448,11 @@ async def get_user_posts(
         select(Post)
         .options(
             selectinload(Post.author),
-            selectinload(Post.comments),
-            selectinload(Post.post_likes),
         )
         .where(Post.author_id == user.id, Post.is_published.is_(True))
         .order_by(Post.created_at.desc())
+        .offset(skip)
+        .limit(limit)
     )
     posts = result.scalars().all()
-    return [await _post_with_flags(db, post, current_user) for post in posts]
+    return await serialize_posts_with_flags(db, posts, current_user)
