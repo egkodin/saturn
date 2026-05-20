@@ -770,6 +770,9 @@
   let selectedImageFile = null;
   let selectedImageUrl = null;
   let messageLongPressTimer = null;
+  const CHAT_IMAGE_MAX_SOURCE_BYTES = 40 * 1024 * 1024;
+  const CHAT_IMAGE_MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+  const CHAT_IMAGE_MAX_EDGE = 1600;
 
   function updateWsStatus() {}
 
@@ -1101,7 +1104,63 @@
     if (preview) preview.classList.remove("show");
   }
 
-  function handleImageSelection(file) {
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes)) return "";
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
+  }
+
+  function loadImageForCompression(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const image = new Image();
+      image.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(image);
+      };
+      image.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("Не удалось прочитать изображение"));
+      };
+      image.src = url;
+    });
+  }
+
+  function canvasToBlob(canvas, type, quality) {
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), type, quality);
+    });
+  }
+
+  async function compressChatImage(file) {
+    const image = await loadImageForCompression(file);
+    const scale = Math.min(1, CHAT_IMAGE_MAX_EDGE / Math.max(image.naturalWidth, image.naturalHeight));
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("Браузер не смог подготовить изображение");
+    ctx.fillStyle = "#0b0e14";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(image, 0, 0, width, height);
+
+    let bestBlob = null;
+    for (const quality of [0.88, 0.8, 0.72, 0.64, 0.56, 0.48]) {
+      const blob = await canvasToBlob(canvas, "image/webp", quality);
+      if (!blob) continue;
+      bestBlob = blob;
+      if (blob.size <= CHAT_IMAGE_MAX_UPLOAD_BYTES) break;
+    }
+    if (!bestBlob || bestBlob.size > CHAT_IMAGE_MAX_UPLOAD_BYTES) {
+      throw new Error("Изображение слишком большое даже после сжатия. Попробуй выбрать другое фото.");
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "chat-image";
+    return new File([bestBlob], `${baseName}.webp`, { type: "image/webp" });
+  }
+
+  async function handleImageSelection(file) {
     if (!file) return;
     const allowed = ["image/png", "image/jpeg", "image/webp", "image/gif"];
     if (!allowed.includes(file.type)) {
@@ -1109,18 +1168,32 @@
       clearSelectedImage();
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      toast("Изображение должно быть не больше 10 МБ", "error");
+    if (file.size > CHAT_IMAGE_MAX_SOURCE_BYTES) {
+      toast("Исходное изображение должно быть не больше 40 МБ", "error");
+      clearSelectedImage();
+      return;
+    }
+    if (file.type === "image/gif" && file.size > CHAT_IMAGE_MAX_UPLOAD_BYTES) {
+      toast("GIF должен быть не больше 8 МБ", "error");
       clearSelectedImage();
       return;
     }
 
     clearSelectedImage();
-    selectedImageFile = file;
-    selectedImageUrl = URL.createObjectURL(file);
-    document.getElementById("image-preview-img").src = selectedImageUrl;
-    document.getElementById("image-preview-name").textContent = file.name;
-    document.getElementById("image-preview").classList.add("show");
+    const previewName = document.getElementById("image-preview-name");
+    const preview = document.getElementById("image-preview");
+    previewName.textContent = "Сжимаем изображение...";
+    preview.classList.add("show");
+    try {
+      selectedImageFile = file.type === "image/gif" ? file : await compressChatImage(file);
+      selectedImageUrl = URL.createObjectURL(selectedImageFile);
+      document.getElementById("image-preview-img").src = selectedImageUrl;
+      previewName.textContent = `${selectedImageFile.name} · ${formatBytes(selectedImageFile.size)}`;
+      if (selectedImageFile !== file) toast("Изображение сжато для отправки", "success");
+    } catch (error) {
+      toast(error.message || "Не удалось сжать изображение", "error");
+      clearSelectedImage();
+    }
   }
 
   function showNewRoom() {

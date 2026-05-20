@@ -74,6 +74,12 @@ const API = (() => {
     try {
       return JSON.parse(text);
     } catch {
+      if (res.status === 413) {
+        return { detail: "Файл слишком большой. Выбери изображение поменьше." };
+      }
+      if (/^\s*<!doctype html/i.test(text) || /^\s*<html/i.test(text)) {
+        return { detail: "Сервер вернул ошибку. Попробуй ещё раз." };
+      }
       return { detail: text };
     }
   }
