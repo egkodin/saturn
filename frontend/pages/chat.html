@@ -893,7 +893,7 @@
     const isOwn = msg.sender.id === me.id;
     const isDeleted = Boolean(msg.deleted_for_all);
     const hasText = Boolean((msg.content || "").trim());
-    const imageUrl = !isDeleted && typeof msg.image_url === "string" ? msg.image_url : "";
+    const imageUrl = !isDeleted ? safeImageSrc(msg.image_url) : "";
     const div = document.createElement("div");
     div.className = `msg ${isOwn ? "own" : ""} ${isDeleted ? "deleted" : ""}`;
     div.dataset.messageId = msg.id;
@@ -1025,9 +1025,11 @@
   }
 
   function openImageLightbox(imageUrl) {
+    const safeUrl = safeImageSrc(imageUrl);
+    if (!safeUrl) return;
     const lightbox = document.getElementById("image-lightbox");
     const image = document.getElementById("image-lightbox-img");
-    image.src = imageUrl;
+    image.src = safeUrl;
     lightbox.classList.add("show");
     document.body.style.overflow = "hidden";
   }

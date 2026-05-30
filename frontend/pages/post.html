@@ -323,6 +323,7 @@
     const isOwnPost = currentUser && currentUser.id === post.author.id;
     const canDeletePost = Boolean(currentUser?.is_admin || isOwnPost);
     const shell = document.getElementById("post-shell");
+    const postImageUrl = safeImageSrc(post.image_url);
     shell.innerHTML = `
       <div class="post-stack">
         <div class="post-header">
@@ -344,7 +345,7 @@
         </div>
         ${post.title ? `<h1 class="post-title">${escHtml(post.title)}</h1>` : ""}
         <div class="post-content">${escHtml(post.content)}</div>
-        ${post.image_url ? `<img class="post-image" src="${escHtml(post.image_url)}" alt="Изображение поста" loading="lazy">` : ""}
+        ${postImageUrl ? `<img class="post-image" src="${escHtml(postImageUrl)}" alt="Изображение поста" loading="lazy">` : ""}
         <div class="post-toolbar">
           <div class="post-toolbar-actions">
             <button class="post-like ${post.liked_by_me ? "liked" : ""}" id="like-btn" onclick="toggleLike()">
@@ -359,15 +360,17 @@
     `;
     const image = shell.querySelector(".post-image");
     if (image) {
-      image.addEventListener("click", () => openPostImageLightbox(post.image_url));
+      image.addEventListener("click", () => openPostImageLightbox(postImageUrl));
     }
 
   }
 
   function openPostImageLightbox(imageUrl) {
+    const safeUrl = safeImageSrc(imageUrl);
+    if (!safeUrl) return;
     const lightbox = document.getElementById("post-image-lightbox");
     const image = document.getElementById("post-image-lightbox-img");
-    image.src = imageUrl;
+    image.src = safeUrl;
     lightbox.classList.add("show");
     document.body.style.overflow = "hidden";
   }

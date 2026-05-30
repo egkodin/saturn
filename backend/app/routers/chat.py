@@ -28,6 +28,7 @@ from app.schemas.auth import UserPublic
 from app.schemas.chat import MessageOut, RoomCreate, RoomMembersAdd, RoomOut, RoomUpdate
 from app.services.notifications import create_notification
 from app.services.rate_limit import apply_rate_limit_headers, enforce_rate_limit
+from app.services.security_state import SecurityStateUnavailable
 from app.services.uploads import save_limited_upload
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -83,9 +84,11 @@ def _chat_private_dir(*parts: str) -> Path:
     return settings.private_media_path.joinpath("chat", *parts)
 
 
-def _resolve_chat_temp_upload_path(upload_token: str, user_id: int) -> Optional[Path]:
+def _resolve_chat_temp_upload_path(upload_token: str, user_id: int, room_id: int) -> Optional[Path]:
     safe_token = upload_token.strip()
     if not safe_token or "/" in safe_token or "\\" in safe_token or ".." in safe_token:
+        return None
+    if not safe_token.startswith(f"{room_id}-"):
         return None
     candidate = (_chat_private_dir("tmp", str(user_id), safe_token)).resolve()
     private_root = settings.private_media_path.resolve()
@@ -94,18 +97,22 @@ def _resolve_chat_temp_upload_path(upload_token: str, user_id: int) -> Optional[
     return None
 
 
-def _cleanup_expired_temp_chat_uploads() -> None:
-    temp_root = _chat_private_dir("tmp")
+def _cleanup_expired_temp_chat_uploads(user_id: int, max_deletions: int = 100) -> None:
+    temp_root = _chat_private_dir("tmp", str(user_id))
     if not temp_root.exists():
         return
     now_ts = datetime.now(timezone.utc).timestamp()
     ttl = settings.CHAT_TEMP_UPLOAD_TTL_SECONDS
-    for file_path in temp_root.rglob("*"):
+    removed = 0
+    for file_path in temp_root.iterdir():
         try:
             if not file_path.is_file():
                 continue
             if now_ts - file_path.stat().st_mtime > ttl:
                 file_path.unlink(missing_ok=True)
+                removed += 1
+                if removed >= max_deletions:
+                    break
         except OSError:
             continue
 
@@ -147,6 +154,24 @@ def _serialize_room(room: ChatRoom) -> RoomOut:
         if getattr(member, "user", None) and member.user.username
     ]
     return payload
+
+
+def _room_owner_id(room: ChatRoom) -> Optional[int]:
+    if not room.members:
+        return None
+    owner = min(
+        room.members,
+        key=lambda member: (
+            member.joined_at or datetime.min.replace(tzinfo=timezone.utc),
+            member.id or 0,
+        ),
+    )
+    return owner.user_id
+
+
+def _require_room_owner(room: ChatRoom, user_id: int) -> None:
+    if _room_owner_id(room) != user_id:
+        raise HTTPException(status_code=403, detail="Only the room owner can change members or settings")
 
 
 async def _resolve_usernames_to_users(
@@ -269,6 +294,9 @@ async def add_room_members(
     current_user: User = Depends(get_current_user),
 ):
     room = await _require_room_membership(db, room_id, current_user.id)
+    if room.is_direct:
+        raise HTTPException(status_code=400, detail="Direct rooms cannot be expanded")
+    _require_room_owner(room, current_user.id)
 
     invited_users = await _resolve_usernames_to_users(
         db,
@@ -314,12 +342,13 @@ async def update_room(
     current_user: User = Depends(get_current_user),
 ):
     room = await _require_room_membership(db, room_id, current_user.id)
+    if room.is_direct:
+        raise HTTPException(status_code=400, detail="Direct rooms cannot be renamed")
+    _require_room_owner(room, current_user.id)
 
     room.name = data.name.strip()
     if not room.name:
         raise HTTPException(status_code=400, detail="Room name is required")
-    if room.is_direct:
-        room.is_direct = False
     db.add(room)
     await db.flush()
     refreshed_room_result = await db.execute(
@@ -383,7 +412,8 @@ async def get_messages(
             ChatRoomMember.user_id == current_user.id,
         )
     )
-    if not member.scalar_one_or_none():
+    membership = member.scalar_one_or_none()
+    if not membership:
         raise HTTPException(status_code=403, detail="Not a member of this room")
 
     result = await db.execute(
@@ -391,6 +421,7 @@ async def get_messages(
         .options(selectinload(Message.sender))
         .where(
             Message.room_id == room_id,
+            Message.created_at >= membership.joined_at,
             Message.id.not_in(
                 select(MessageDeletion.message_id).where(MessageDeletion.user_id == current_user.id)
             ),
@@ -420,7 +451,7 @@ async def upload_chat_image(
             key=str(current_user.id),
             limit=20,
             window_seconds=10 * 60,
-            fail_closed=False,
+            fail_closed=True,
         ),
     )
     await _require_room_membership(db, room_id, current_user.id)
@@ -428,7 +459,7 @@ async def upload_chat_image(
     if file.content_type not in ALLOWED_CHAT_IMAGE_TYPES:
         raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG, WEBP и GIF")
 
-    _cleanup_expired_temp_chat_uploads()
+    _cleanup_expired_temp_chat_uploads(current_user.id)
     temp_dir = _chat_private_dir("tmp", str(current_user.id))
 
     extension = ALLOWED_CHAT_IMAGE_TYPES[file.content_type]
@@ -564,7 +595,8 @@ async def websocket_chat(
                 await websocket.send_text(json.dumps({"error": "Invalid message payload"}))
                 continue
 
-            content = data.get("content", "").strip()
+            content_value = data.get("content", "")
+            content = content_value.strip() if isinstance(content_value, str) else ""
             image_url = data.get("image_url", "")
             image_url = image_url.strip() if isinstance(image_url, str) else ""
             if not content and not image_url:
@@ -575,13 +607,29 @@ async def websocket_chat(
             if image_url and not image_url.startswith(f"/api/chat/rooms/{room_id}/images/"):
                 await websocket.send_text(json.dumps({"error": "Invalid image attachment"}))
                 continue
+            try:
+                rate_limit = await websocket.app.state.security_state.consume_rate_limit(
+                    scope="chat:ws-message",
+                    key=f"{user.id}:{room_id}",
+                    limit=60,
+                    window_seconds=60,
+                )
+            except SecurityStateUnavailable:
+                security_logger.warning("WebSocket rate limiter unavailable room=%s user_id=%s", room_id, user.id)
+                await websocket.close(code=1011)
+                return
+            if not rate_limit.allowed:
+                await websocket.send_text(
+                    json.dumps({"error": "Too many messages", "retry_after": rate_limit.retry_after})
+                )
+                continue
 
             async with session_factory() as db:
                 final_image_url = None
                 temp_upload_path = None
                 if image_url:
                     upload_token = image_url.rsplit("/", 1)[-1]
-                    temp_upload_path = _resolve_chat_temp_upload_path(upload_token, user.id)
+                    temp_upload_path = _resolve_chat_temp_upload_path(upload_token, user.id, room_id)
                     if not temp_upload_path or not temp_upload_path.exists():
                         await websocket.send_text(json.dumps({"error": "Image upload expired. Please upload it again."}))
                         continue

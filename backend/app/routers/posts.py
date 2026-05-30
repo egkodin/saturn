@@ -181,7 +181,7 @@ async def upload_post_image(
             key=str(current_user.id),
             limit=20,
             window_seconds=10 * 60,
-            fail_closed=False,
+            fail_closed=True,
         ),
     )
     if file.content_type not in ALLOWED_POST_IMAGE_TYPES:

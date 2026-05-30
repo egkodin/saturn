@@ -136,6 +136,8 @@ pytest
 - `AI_BASE_URL`
 - `POSTGRES_*`
 - `FRONTEND_URL`
+- `FRONTEND_EXTRA_ORIGINS`
+- `TRUSTED_HOSTS` — API hostnames через запятую для production/прокси
 - `LOG_LEVEL`
 - `ADMIN_USERNAMES` — список username через запятую; эти пользователи получают права администратора при старте backend
 

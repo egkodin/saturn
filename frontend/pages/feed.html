@@ -376,6 +376,7 @@
     div.dataset.commentsCount = post.comments_count || 0;
     const isOwn = user && user.id === post.author.id;
     const canModerate = user?.is_admin || isOwn;
+    const postImageUrl = safeImageSrc(post.image_url);
     div.innerHTML = `
       <div class="post-header">
         <div style="display:flex; align-items:flex-start; gap:.75rem; min-width:0; flex:1">
@@ -395,7 +396,7 @@
       </div>
       ${post.title ? `<h2 class="post-title"><a href="/post?id=${post.id}">${escHtml(post.title)}</a></h2>` : ""}
       <div class="post-content">${escHtml(post.content)}</div>
-      ${post.image_url ? `<img class="post-image" src="${escHtml(post.image_url)}" alt="Изображение поста" loading="lazy">` : ""}
+      ${postImageUrl ? `<img class="post-image" src="${escHtml(postImageUrl)}" alt="Изображение поста" loading="lazy">` : ""}
       <div class="post-footer">
         <div class="post-actions-left">
           <button class="post-action ${post.liked_by_me ? "liked" : ""}" onclick="toggleLike(${post.id}, this)">
@@ -409,15 +410,17 @@
     `;
     const image = div.querySelector(".post-image");
     if (image) {
-      image.addEventListener("click", () => openPostImageLightbox(post.image_url));
+      image.addEventListener("click", () => openPostImageLightbox(postImageUrl));
     }
     return div;
   }
 
   function openPostImageLightbox(imageUrl) {
+    const safeUrl = safeImageSrc(imageUrl);
+    if (!safeUrl) return;
     const lightbox = document.getElementById("post-image-lightbox");
     const image = document.getElementById("post-image-lightbox-img");
-    image.src = imageUrl;
+    image.src = safeUrl;
     lightbox.classList.add("show");
     document.body.style.overflow = "hidden";
   }

@@ -135,10 +135,26 @@ async def _revoke_cookie_token_if_present(
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
 
 
-def _resolve_old_avatar_path(avatar_url: Optional[str]) -> Optional[Path]:
-    if not avatar_url or not avatar_url.startswith("/api/media/"):
+def _avatar_url_belongs_to_user(avatar_url: Optional[str], user_id: int) -> bool:
+    if not avatar_url:
+        return True
+    return avatar_url.startswith(f"/api/media/avatars/{user_id}-")
+
+
+def _validate_owned_avatar_url(avatar_url: Optional[str], user_id: int) -> None:
+    if not avatar_url:
+        return
+    if not avatar_url.startswith("/api/media/avatars/") or not _avatar_url_belongs_to_user(avatar_url, user_id):
+        raise HTTPException(status_code=400, detail="Invalid avatar URL")
+
+
+def _resolve_old_avatar_path(avatar_url: Optional[str], user_id: int) -> Optional[Path]:
+    if not avatar_url or not _avatar_url_belongs_to_user(avatar_url, user_id):
         return None
-    relative_path = avatar_url.removeprefix("/api/media/").lstrip("/")
+    relative_path = avatar_url.removeprefix("/api/media/avatars/").lstrip("/")
+    if "/" in relative_path or "\\" in relative_path or ".." in relative_path:
+        return None
+    relative_path = f"avatars/{relative_path}"
     candidate = (settings.media_path / relative_path).resolve()
     media_root = settings.media_path.resolve()
     if media_root in candidate.parents or candidate == media_root:
@@ -358,7 +374,9 @@ async def update_me(
     if data.bio is not None:
         current_user.bio = data.bio.strip() or None
     if data.avatar_url is not None:
-        current_user.avatar_url = data.avatar_url.strip() or None
+        avatar_url = data.avatar_url.strip() or None
+        _validate_owned_avatar_url(avatar_url, current_user.id)
+        current_user.avatar_url = avatar_url
     db.add(current_user)
     await db.flush()
     await db.refresh(current_user)
@@ -381,7 +399,7 @@ async def upload_my_avatar(
             key=str(current_user.id),
             limit=20,
             window_seconds=10 * 60,
-            fail_closed=False,
+            fail_closed=True,
         ),
     )
     if file.content_type not in ALLOWED_AVATAR_TYPES:
@@ -389,7 +407,7 @@ async def upload_my_avatar(
 
     avatars_dir = settings.media_path / "avatars"
 
-    old_avatar_path = _resolve_old_avatar_path(current_user.avatar_url)
+    old_avatar_path = _resolve_old_avatar_path(current_user.avatar_url, current_user.id)
     extension = ALLOWED_AVATAR_TYPES[file.content_type]
     filename = f"{current_user.id}-{uuid4().hex}{extension}"
     destination = avatars_dir / filename
@@ -416,7 +434,7 @@ async def upload_my_avatar(
     return await _current_user_public(db, current_user)
 
 
-@router.get("/users/{username}", response_model=UserProfile)
+@router.get("/users/{username}", response_model=UserProfile, response_model_exclude_none=True)
 async def get_user_profile(
     username: str,
     db: AsyncSession = Depends(get_db),

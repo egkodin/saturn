@@ -203,8 +203,8 @@ const API = (() => {
       setUser(me);
       return me;
     },
-    async getProfile(username) { return request(`/auth/users/${username}`); },
-    async getUserPosts(username) { return request(`/auth/users/${username}/posts`); },
+    async getProfile(username) { return request(`/auth/users/${encodeURIComponent(String(username))}`); },
+    async getUserPosts(username) { return request(`/auth/users/${encodeURIComponent(String(username))}/posts`); },
 
     async getFeed(skip = 0, limit = 20) { return request(`/posts/?skip=${skip}&limit=${limit}`); },
     async createPost(data) { return request("/posts/", { method: "POST", body: JSON.stringify(data) }); },
@@ -566,13 +566,37 @@ function escHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function safeInternalPath(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//")) return "";
+  try {
+    const url = new URL(trimmed, window.location.origin);
+    if (url.origin !== window.location.origin) return "";
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return "";
+  }
+}
+
+function safeImageSrc(value, options = {}) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (options.allowBlob && trimmed.startsWith("blob:")) return trimmed;
+  const path = safeInternalPath(trimmed);
+  if (!path) return "";
+  if (path.startsWith("/api/media/") || path.startsWith("/api/chat/rooms/")) return path;
+  return "";
+}
+
 function avatarInitial(user) {
   return escHtml((user?.display_name || user?.username || "?").charAt(0).toUpperCase());
 }
 
 function avatarMarkup(user, className = "avatar-shell") {
-  if (user?.avatar_url) {
-    return `<img src="${escHtml(user.avatar_url)}" alt="${escHtml(user.display_name || user.username)}" class="${className} avatar-image">`;
+  const avatarUrl = safeImageSrc(user?.avatar_url);
+  if (avatarUrl) {
+    return `<img src="${escHtml(avatarUrl)}" alt="${escHtml(user.display_name || user.username)}" class="${className} avatar-image">`;
   }
   return `<span class="${className} avatar-fallback">${avatarInitial(user)}</span>`;
 }
@@ -610,17 +634,23 @@ async function renderNotifications() {
       body.innerHTML = '<div class="panel-empty">Пока ничего нового</div>';
       return;
     }
-    body.innerHTML = notifications.map((item) => `
-      <button class="notification-item" data-id="${item.id}" data-link="${item.link || ''}">
+    const safeLinks = new Map();
+    body.innerHTML = notifications.map((item) => {
+      const id = String(item.id);
+      const link = safeInternalPath(item.link || "");
+      if (link) safeLinks.set(id, link);
+      return `
+      <button class="notification-item" data-id="${escHtml(id)}">
         <div class="notification-title">${escHtml(item.title)}</div>
         <div class="notification-text">${escHtml(item.body)}</div>
         <div class="notification-time">${formatDate(item.created_at)}</div>
       </button>
-    `).join("");
+    `;
+    }).join("");
     body.querySelectorAll(".notification-item").forEach((button) => {
       button.addEventListener("click", async () => {
         await API.markNotificationRead(button.dataset.id);
-        const link = button.dataset.link;
+        const link = safeLinks.get(button.dataset.id);
         if (link) {
           window.location.href = link;
           return;
@@ -657,7 +687,7 @@ function initNav(activePage) {
           </span>
           <span class="notif-badge" id="notifications-badge" style="display:none"></span>
         </button>
-        <a href="/profile?u=${encodeURIComponent(user.username)}" class="nav-user-link">${accountBadge(user.account_type)}<span>@${user.username}</span></a>
+        <a href="/profile?u=${encodeURIComponent(user.username)}" class="nav-user-link">${accountBadge(user.account_type)}<span>@${escHtml(user.username)}</span></a>
       ` : `
         <a href="${SATURN_LOGIN_URL}" class="btn-sm">Войти</a>
         <a href="/register" class="btn-primary-sm">Регистрация</a>
