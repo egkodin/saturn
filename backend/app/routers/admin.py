@@ -256,6 +256,10 @@ async def reset_user_profile(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    if user.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot reset your own profile")
+    if user.is_admin:
+        raise HTTPException(status_code=400, detail="Admin profiles cannot be reset")
 
     old_identity = f"@{user.username} / {user.display_name or ''} / {user.avatar_url or ''}".strip()
     old_avatar_path = _resolve_media_path(user.avatar_url) if data.reset_avatar else None

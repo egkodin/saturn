@@ -411,6 +411,9 @@
 
   function renderProfile(profile) {
     document.title = `${profile.display_name || profile.username} — Saturn`;
+    const tokenStat = profile.is_me && Number.isFinite(Number(profile.tokens))
+      ? `<div class="profile-stat"><strong>${Number(profile.tokens)}</strong><span>Токены</span></div>`
+      : "";
     document.getElementById("profile-card").innerHTML = `
       <div class="profile-hero">
         <div class="profile-avatar">${avatarMarkup(profile)}</div>
@@ -424,7 +427,7 @@
       <div class="profile-stats">
         <div class="profile-stat"><strong>${profile.posts_count}</strong><span>Постов</span></div>
         <div class="profile-stat"><strong>${profile.reputation}</strong><span>Репутация</span></div>
-        <div class="profile-stat"><strong>${profile.tokens}</strong><span>Токены</span></div>
+        ${tokenStat}
       </div>
     `;
   }
@@ -439,7 +442,9 @@
       return;
     }
 
-    postsList.innerHTML = posts.map((post) => `
+    postsList.innerHTML = posts.map((post) => {
+      const postImageUrl = safeImageSrc(post.image_url);
+      return `
       <article class="profile-post">
         <div class="profile-post-head">
           <div class="profile-post-title"><a href="/post?id=${post.id}">${escHtml(post.title || "Без названия")}</a></div>
@@ -454,9 +459,10 @@
           <span>${post.comments_count || 0} комментариев</span>
         </div>
         <div class="profile-post-content">${escHtml((post.content || "").slice(0, 320))}${(post.content || "").length > 320 ? "..." : ""}</div>
-        ${post.image_url ? `<img class="profile-post-image" src="${escHtml(post.image_url)}" alt="Изображение публикации" loading="lazy">` : ""}
+        ${postImageUrl ? `<img class="profile-post-image" src="${escHtml(postImageUrl)}" alt="Изображение публикации" loading="lazy">` : ""}
       </article>
-    `).join("");
+    `;
+    }).join("");
 
     postsList.querySelectorAll(".profile-post-image").forEach((image) => {
       image.addEventListener("click", () => openProfileImageLightbox(image.getAttribute("src")));
@@ -464,9 +470,11 @@
   }
 
   function openProfileImageLightbox(imageUrl) {
+    const safeUrl = safeImageSrc(imageUrl);
+    if (!safeUrl) return;
     const lightbox = document.getElementById("profile-image-lightbox");
     const image = document.getElementById("profile-image-lightbox-img");
-    image.src = imageUrl;
+    image.src = safeUrl;
     lightbox.classList.add("show");
     document.body.style.overflow = "hidden";
   }

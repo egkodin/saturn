@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -12,18 +12,10 @@ from app.db.database import get_db
 from app.models.post import Post
 from app.models.user import User
 from app.schemas.auth import UserPublic
-from app.schemas.post import PostOut
 from app.schemas.search import SearchResponse
+from app.routers.posts import serialize_posts_with_flags
 
 router = APIRouter(prefix="/search", tags=["search"])
-
-
-def _serialize_post(post: Post, viewer: Optional[User]) -> PostOut:
-    payload = PostOut.model_validate(post, from_attributes=True)
-    payload.comments_count = sum(1 for comment in post.comments if not comment.is_deleted)
-    if viewer:
-        payload.liked_by_me = any(like.user_id == viewer.id for like in post.post_likes)
-    return payload
 
 
 @router.get("/", response_model=SearchResponse)
@@ -33,7 +25,10 @@ async def search_everything(
     db: AsyncSession = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
 ):
-    term = f"%{q.strip()}%"
+    query = q.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="Search query is required")
+    term = f"%{query}%"
     users_result = await db.execute(
         select(User)
         .where(
@@ -49,8 +44,6 @@ async def search_everything(
         select(Post)
         .options(
             selectinload(Post.author),
-            selectinload(Post.comments),
-            selectinload(Post.post_likes),
         )
         .where(
             Post.is_published.is_(True),
@@ -59,8 +52,9 @@ async def search_everything(
         .order_by(Post.created_at.desc())
         .limit(limit)
     )
+    posts = posts_result.scalars().all()
     return SearchResponse(
-        query=q.strip(),
+        query=query,
         users=[UserPublic.model_validate(user, from_attributes=True) for user in users_result.scalars().all()],
-        posts=[_serialize_post(post, current_user) for post in posts_result.scalars().all()],
+        posts=await serialize_posts_with_flags(db, posts, current_user),
     )

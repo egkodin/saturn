@@ -1,4 +1,5 @@
 import io
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -10,6 +11,8 @@ from starlette.datastructures import Headers
 
 from app.core.config import Settings, settings
 from app.core.security import get_websocket_token, require_valid_websocket_origin
+from app.models.message import Message
+from app.models.notification import Notification, NotificationType
 from app.models.user import User
 from app.services.uploads import save_limited_upload
 
@@ -273,6 +276,25 @@ async def test_search_returns_users_and_posts(client: AsyncClient):
     assert payload["posts"][0]["title"] == "Saturn Mission"
 
 
+async def test_search_rejects_blank_query(client: AsyncClient):
+    response = await client.get("/api/search/", params={"q": "   "})
+    assert response.status_code == 400
+
+
+async def test_public_profile_and_search_do_not_expose_tokens(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as owner:
+        await register_user(owner, "token_private", "token-private@example.com")
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as visitor:
+        profile = await visitor.get("/api/auth/users/token_private")
+        assert profile.status_code == 200
+        assert "tokens" not in profile.json()
+
+        search = await visitor.get("/api/search/", params={"q": "token_private"})
+        assert search.status_code == 200
+        assert "tokens" not in search.json()["users"][0]
+
+
 async def test_user_posts_are_paginated(client: AsyncClient):
     await register_user(client, "pager", "pager@example.com")
     for index in range(3):
@@ -450,6 +472,32 @@ async def test_admin_ban_blocks_self_and_other_admins(test_app):
         assert other_admin_ban.status_code == 400
 
 
+async def test_admin_profile_reset_blocks_self_and_other_admins(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
+        admin_response = await register_user(admin, "reset_guard_admin", "reset-guard-admin@example.com")
+        await promote_to_admin(test_app, "reset_guard_admin")
+        admin_id = admin_response.json()["user"]["id"]
+
+        self_reset = await admin.post(
+            f"/api/admin/users/{admin_id}/reset-profile",
+            json={"reason": "Нельзя сбрасывать себя", "reset_username": True},
+            headers=await prime_csrf(admin),
+        )
+        assert self_reset.status_code == 400
+
+        async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as other_admin:
+            other_response = await register_user(other_admin, "reset_guard_other", "reset-guard-other@example.com")
+            await promote_to_admin(test_app, "reset_guard_other")
+            other_admin_id = other_response.json()["user"]["id"]
+
+        other_admin_reset = await admin.post(
+            f"/api/admin/users/{other_admin_id}/reset-profile",
+            json={"reason": "Нельзя сбрасывать администратора", "reset_avatar": True},
+            headers=await prime_csrf(admin),
+        )
+        assert other_admin_reset.status_code == 400
+
+
 async def test_admin_flag_is_only_returned_for_current_user(test_app):
     async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
         await register_user(admin, "visibleadmin", "visibleadmin@example.com")
@@ -473,6 +521,93 @@ async def test_chat_room_validation(client: AsyncClient):
     )
     assert response.status_code == 400
 
+
+async def test_direct_chat_cannot_be_expanded(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as bob:
+        await register_user(bob, "directbob", "directbob@example.com")
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as mallory:
+        await register_user(mallory, "directmallory", "directmallory@example.com")
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as alice:
+        await register_user(alice, "directalice", "directalice@example.com")
+        room = await alice.post(
+            "/api/chat/rooms",
+            json={"member_usernames": ["directbob"]},
+            headers=await prime_csrf(alice),
+        )
+        assert room.status_code == 201
+
+        expanded = await alice.post(
+            f"/api/chat/rooms/{room.json()['id']}/members",
+            json={"usernames": ["directmallory"]},
+            headers=await prime_csrf(alice),
+        )
+        assert expanded.status_code == 400
+
+
+async def test_group_member_add_is_owner_only_and_history_starts_at_join(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as bob:
+        await register_user(bob, "groupbob", "groupbob@example.com")
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as mallory:
+        await register_user(mallory, "groupmallory", "groupmallory@example.com")
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as alice:
+        alice_response = await register_user(alice, "groupalice", "groupalice@example.com")
+        alice_id = alice_response.json()["user"]["id"]
+        room = await alice.post(
+            "/api/chat/rooms",
+            json={"name": "Project", "member_usernames": ["groupbob"]},
+            headers=await prime_csrf(alice),
+        )
+        assert room.status_code == 201
+        room_id = room.json()["id"]
+
+    async with test_app.state.session_local() as session:
+        session.add(
+            Message(
+                room_id=room_id,
+                sender_id=alice_id,
+                content="old private context",
+                created_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+            )
+        )
+        await session.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as bob:
+        await bob.post(
+            "/api/auth/login",
+            json={"username": "groupbob", "password": "password123"},
+            headers=await prime_csrf(bob),
+        )
+        not_owner = await bob.post(
+            f"/api/chat/rooms/{room_id}/members",
+            json={"usernames": ["groupmallory"]},
+            headers=await prime_csrf(bob),
+        )
+        assert not_owner.status_code == 403
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as alice:
+        await alice.post(
+            "/api/auth/login",
+            json={"username": "groupalice", "password": "password123"},
+            headers=await prime_csrf(alice),
+        )
+        added = await alice.post(
+            f"/api/chat/rooms/{room_id}/members",
+            json={"usernames": ["groupmallory"]},
+            headers=await prime_csrf(alice),
+        )
+        assert added.status_code == 200
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as mallory:
+        await mallory.post(
+            "/api/auth/login",
+            json={"username": "groupmallory", "password": "password123"},
+            headers=await prime_csrf(mallory),
+        )
+        history = await mallory.get(f"/api/chat/rooms/{room_id}/messages")
+        assert history.status_code == 200
+        assert history.json() == []
 
 def test_websocket_query_token_is_rejected():
     websocket = type(
@@ -671,6 +806,30 @@ def test_production_cors_is_explicit_only():
     assert "http://localhost" not in prod_settings.cors_origins
 
 
+def test_trusted_hosts_supports_separate_api_host():
+    prod_settings = Settings(
+        _env_file=None,
+        APP_ENV="production",
+        SECRET_KEY="x" * 32,
+        COOKIE_SECURE=True,
+        FRONTEND_URL="https://saturn.example",
+        TRUSTED_HOSTS="api.saturn.example",
+    )
+    assert "api.saturn.example" in prod_settings.allowed_hosts
+    assert "saturn.example" in prod_settings.allowed_hosts
+
+
+def test_production_rejects_localhost_frontend_origin():
+    with pytest.raises(ValueError):
+        Settings(
+            _env_file=None,
+            APP_ENV="production",
+            SECRET_KEY="x" * 32,
+            COOKIE_SECURE=True,
+            FRONTEND_URL="http://localhost",
+        )
+
+
 def test_production_requires_secure_cookies():
     with pytest.raises(ValueError):
         Settings(
@@ -689,6 +848,8 @@ def test_nginx_security_headers_are_configured():
     assert "Content-Security-Policy" in config
     assert "Strict-Transport-Security" in config
     assert "client_max_body_size 12m" in config
+    assert "listen 80 default_server" in config
+    assert "connect-src 'self' ws://localhost ws://127.0.0.1" in config
 
 
 def test_websocket_origin_validation_rejects_untrusted_origin():
@@ -758,10 +919,78 @@ async def test_save_limited_upload_rejects_oversized_file(tmp_path: Path):
     assert not destination.exists()
 
 
+async def test_avatar_update_rejects_non_avatar_media_url(client: AsyncClient):
+    await register_user(client, "avatar_guard", "avatar-guard@example.com")
+    response = await client.patch(
+        "/api/auth/me",
+        json={"avatar_url": "/api/media/posts/999-owned-by-someone-else.jpg"},
+        headers=await prime_csrf(client),
+    )
+    assert response.status_code == 400
+
+
+async def test_avatar_upload_only_deletes_owned_old_avatar(test_app, tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "MEDIA_DIR", str(tmp_path / "media"))
+    posts_dir = settings.media_path / "posts"
+    posts_dir.mkdir(parents=True, exist_ok=True)
+    unrelated_post_image = posts_dir / "999-unrelated.jpg"
+    unrelated_post_image.write_bytes(b"\xff\xd8\xffnot-an-avatar")
+
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as client:
+        response = await register_user(client, "avatar_upload_guard", "avatar-upload-guard@example.com")
+        user_id = response.json()["user"]["id"]
+        async with test_app.state.session_local() as session:
+            result = await session.execute(select(User).where(User.id == user_id))
+            user = result.scalar_one()
+            user.avatar_url = "/api/media/posts/999-unrelated.jpg"
+            session.add(user)
+            await session.commit()
+
+        upload = await client.post(
+            "/api/auth/me/avatar",
+            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\nsmall", "image/png")},
+            headers=await prime_csrf(client),
+        )
+        assert upload.status_code == 200
+        assert upload.json()["avatar_url"].startswith(f"/api/media/avatars/{user_id}-")
+        assert unrelated_post_image.exists()
+
+
 async def test_notifications_limit_is_bounded(client: AsyncClient):
     await register_user(client, "notify_limit", "notify-limit@example.com")
     response = await client.get("/api/notifications/", params={"limit": 101})
     assert response.status_code == 422
+
+
+async def test_notifications_read_all_marks_current_user_notifications(test_app):
+    async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as client:
+        response = await register_user(client, "notify_bulk", "notify-bulk@example.com")
+        user_id = response.json()["user"]["id"]
+        async with test_app.state.session_local() as session:
+            session.add_all(
+                [
+                    Notification(
+                        user_id=user_id,
+                        type=NotificationType.system,
+                        title="One",
+                        body="Unread",
+                    ),
+                    Notification(
+                        user_id=user_id,
+                        type=NotificationType.system,
+                        title="Two",
+                        body="Unread",
+                    ),
+                ]
+            )
+            await session.commit()
+
+        mark_all = await client.post("/api/notifications/read-all", headers=await prime_csrf(client))
+        assert mark_all.status_code == 204
+
+        notifications = await client.get("/api/notifications/")
+        assert notifications.status_code == 200
+        assert all(item["is_read"] for item in notifications.json())
 
 
 def test_editor_stream_parser_buffers_split_sse_lines():
@@ -770,3 +999,12 @@ def test_editor_stream_parser_buffers_split_sse_lines():
     assert "let pendingLine = \"\";" in source
     assert "pendingLine = lines.pop() || \"\";" in source
     assert "await handleStreamLine(pendingLine);" in source
+
+
+def test_frontend_sanitizes_notification_links_and_media_sources():
+    repo_root = Path(__file__).resolve().parent.parent
+    source = (repo_root / "frontend" / "static" / "js" / "api.js").read_text(encoding="utf-8")
+    assert "function safeInternalPath" in source
+    assert "function safeImageSrc" in source
+    assert "data-link" not in source
+    assert "safeLinks.get(button.dataset.id)" in source

@@ -49,7 +49,6 @@ class UserPublic(BaseModel):
     avatar_url: Optional[str]
     account_type: AccountType
     reputation: int
-    tokens: int
     is_verified: bool
     created_at: datetime
     posts_count: int = 0
@@ -58,6 +57,7 @@ class UserPublic(BaseModel):
 
 
 class CurrentUserPublic(UserPublic):
+    tokens: int
     is_admin: bool = False
 
 
@@ -69,6 +69,7 @@ class UserUpdate(BaseModel):
 
 class UserProfile(UserPublic):
     is_me: bool = False
+    tokens: Optional[int] = None
 
 
 class AuthSessionResponse(BaseModel):

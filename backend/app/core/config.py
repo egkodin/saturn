@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Literal, Optional
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     AI_APP_NAME: str = "Saturn"
     FRONTEND_URL: str = "http://localhost"
     FRONTEND_EXTRA_ORIGINS: str = ""
+    TRUSTED_HOSTS: str = ""
     REDIS_URL: str = "redis://redis:6379"
 
     DATABASE_URL: Optional[str] = None
@@ -106,6 +107,26 @@ class Settings(BaseSettings):
         }
 
     @property
+    def allowed_hosts(self) -> list[str]:
+        hosts: list[str] = []
+        for host in (item.strip() for item in self.TRUSTED_HOSTS.split(",")):
+            if host and host not in hosts:
+                hosts.append(host)
+        for origin in self.cors_origins:
+            parsed = urlparse(origin)
+            if parsed.hostname and parsed.hostname not in hosts:
+                hosts.append(parsed.hostname)
+        if self.COOKIE_DOMAIN:
+            cookie_host = self.COOKIE_DOMAIN.lstrip(".")
+            if cookie_host and cookie_host not in hosts:
+                hosts.append(cookie_host)
+        if self.APP_ENV != "production":
+            for host in ("localhost", "127.0.0.1", "testserver"):
+                if host not in hosts:
+                    hosts.append(host)
+        return hosts
+
+    @property
     def logs_path(self) -> Path:
         return BACKEND_ROOT / self.LOG_DIR
 
@@ -130,6 +151,12 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must not use a documented placeholder value")
         if self.APP_ENV == "production" and not self.COOKIE_SECURE:
             raise ValueError("COOKIE_SECURE must be enabled when APP_ENV is 'production'")
+        if self.APP_ENV == "production":
+            local_hosts = {"localhost", "127.0.0.1", "::1"}
+            for origin in self.cors_origins:
+                parsed = urlparse(origin)
+                if parsed.hostname in local_hosts:
+                    raise ValueError("Production FRONTEND_URL/FRONTEND_EXTRA_ORIGINS must not use localhost")
         if self.COOKIE_SAMESITE == "none" and not self.COOKIE_SECURE:
             raise ValueError("COOKIE_SECURE must be enabled when COOKIE_SAMESITE is 'none'")
         return self
