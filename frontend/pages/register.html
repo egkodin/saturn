@@ -5,131 +5,44 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Регистрация — Saturn</title>
 <link rel="stylesheet" href="/static/css/app.css?v=20260510-admin">
-<style>
-  body {
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    min-height:100vh;
-    padding:2rem 1rem;
-  }
-  body::after {
-    content:"";
-    position:fixed;
-    inset:0;
-    background:
-      radial-gradient(circle at top left, rgba(45,212,191,.09), transparent 30%),
-      radial-gradient(circle at right 20%, rgba(200,168,75,.12), transparent 32%),
-      radial-gradient(circle at bottom, rgba(154,128,255,.08), transparent 35%);
-    pointer-events:none;
-    z-index:-2;
-  }
-  .auth-wrap {
-    width:100%;
-    max-width:500px;
-    padding:2rem;
-    background:linear-gradient(180deg, rgba(18,15,42,.92), rgba(9,8,24,.96));
-    border:1px solid rgba(255,255,255,.08);
-    border-radius:32px;
-    box-shadow:0 30px 80px rgba(0,0,0,.32);
-    backdrop-filter:blur(22px);
-  }
-  .auth-logo {
-    font-family:var(--ff-sans); font-weight:800;
-    font-size:1.2rem; letter-spacing:.18em; color:var(--gold);
-    display:flex; align-items:center; gap:.5rem; margin-bottom:2rem; text-decoration:none;
-  }
-  .auth-title {
-    font-family:var(--ff-sans);
-    font-size:2rem;
-    font-weight:700;
-    line-height:1.05;
-    letter-spacing:-.03em;
-    margin-bottom:.45rem;
-  }
-  .auth-sub { color:var(--muted); font-size:.98rem; line-height:1.7; margin-bottom:1.8rem; }
-  .auth-footer { margin-top:1.5rem; text-align:center; font-size:.9rem; color:var(--muted); }
-  .auth-footer a { color:var(--gold); text-decoration:none; }
-  .stars-bg { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:-1; }
-  .star { position:absolute; width:1px; height:1px; background:white; border-radius:50%; animation:twinkle linear infinite; }
-  @keyframes twinkle { 0%,100%{opacity:.1} 50%{opacity:.7} }
-</style>
+
+  <link rel="stylesheet" href="/static/css/pages/pages-register.css">
 </head>
 <body class="app-shell">
-<div class="stars-bg" id="stars"></div>
 <div class="auth-wrap">
   <a href="/" class="auth-logo"><span class="ring-icon"></span>SATURN</a>
   <h1 class="auth-title">Создать аккаунт</h1>
   <p class="auth-sub">Заполни данные, чтобы создать аккаунт</p>
 
-  <div class="form-group">
-    <label>Имя пользователя</label>
-    <input type="text" id="username" placeholder="только буквы, цифры, _ -" autocomplete="username">
-    <div class="form-error" id="err-username"></div>
-  </div>
-  <div class="form-group">
-    <label>Отображаемое имя</label>
-    <input type="text" id="display_name" placeholder="Как тебя называть">
-  </div>
-  <div class="form-group">
-    <label>Email</label>
-    <input type="email" id="email" placeholder="you@example.com" autocomplete="email">
-    <div class="form-error" id="err-email"></div>
-  </div>
-  <div class="form-group">
-    <label>Пароль</label>
-    <input type="password" id="password" placeholder="минимум 8 символов" autocomplete="new-password">
-    <div class="form-error" id="err-password"></div>
-  </div>
-  <div class="form-error" id="err-global" style="margin-bottom:.75rem"></div>
-  <button class="btn-primary" id="register-btn" onclick="doRegister(event)">Войти в орбиту</button>
+  <form id="register-form">
+    <div class="form-group">
+      <label for="username">Имя пользователя</label>
+      <input type="text" id="username" placeholder="только буквы, цифры, _ -" autocomplete="username" maxlength="50" aria-describedby="err-username">
+      <div class="form-error" id="err-username"></div>
+    </div>
+    <div class="form-group">
+      <label for="display_name">Отображаемое имя</label>
+      <input type="text" id="display_name" placeholder="Как тебя называть" maxlength="100">
+    </div>
+    <div class="form-group">
+      <label for="email">Email</label>
+      <input type="email" id="email" placeholder="you@example.com" autocomplete="email" maxlength="255" aria-describedby="err-email">
+      <div class="form-error" id="err-email"></div>
+    </div>
+    <div class="form-group">
+      <label for="password">Пароль</label>
+      <input type="password" id="password" placeholder="минимум 8 символов" autocomplete="new-password" maxlength="72" aria-describedby="err-password">
+      <div class="form-error" id="err-password"></div>
+    </div>
+    <div class="form-error" id="err-global" role="alert" aria-live="polite" hidden></div>
+    <button class="btn-primary" id="register-btn" type="submit">Войти в орбиту</button>
+  </form>
 
   <div class="auth-footer">Уже есть аккаунт? <a href="/login?v=20260510-admin">Войти</a></div>
 </div>
 
 <script src="/static/js/api.js?v=20260510-admin"></script>
-<script>
-  API.bootstrapSession().then((user) => {
-    if (user) window.location.href = "/feed";
-  });
-  readyPage();
 
-  // Prefill email if passed from landing page
-  const urlParams = new URLSearchParams(window.location.search);
-  const emailParam = urlParams.get('email');
-  if (emailParam) document.getElementById('email').value = emailParam;
-
-  const sb = document.getElementById('stars');
-  for (let i = 0; i < 80; i++) {
-    const s = document.createElement('div'); s.className = 'star';
-    s.style.cssText = `left:${Math.random()*100}%;top:${Math.random()*100}%;opacity:${Math.random()*.6+.1};animation-duration:${3+Math.random()*5}s;animation-delay:${Math.random()*5}s`;
-    sb.appendChild(s);
-  }
-
-  async function doRegister(evt) {
-    document.querySelectorAll('.form-error').forEach(e => e.textContent = '');
-    const username = document.getElementById('username').value.trim();
-    const email    = document.getElementById('email').value.trim();
-    const password = document.getElementById('password').value;
-    const display_name = document.getElementById('display_name').value.trim();
-    let ok = true;
-    if (!username) { document.getElementById('err-username').textContent = 'Обязательное поле'; ok = false; }
-    if (!email) { document.getElementById('err-email').textContent = 'Обязательное поле'; ok = false; }
-    if (password.length < 8) { document.getElementById('err-password').textContent = 'Минимум 8 символов'; ok = false; }
-    if (!ok) return;
-
-    const btn = evt?.currentTarget || document.getElementById('register-btn');
-    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
-
-    try {
-      await API.register({ username, email, password, display_name });
-      window.location.href = '/feed';
-    } catch(e) {
-      const msg = e.detail || (Array.isArray(e.detail) ? e.detail[0].msg : 'Ошибка регистрации');
-      document.getElementById('err-global').textContent = typeof msg === 'string' ? msg : JSON.stringify(msg);
-      btn.disabled = false; btn.textContent = 'Войти в орбиту';
-    }
-  }
-</script>
+<script src="/static/js/pages/pages-register.js" defer></script>
 </body>
 </html>

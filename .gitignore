@@ -12,6 +12,10 @@ __pycache__/
 .idea/
 .vscode/
 
+frontend/node_modules/
+frontend/playwright-report/
+frontend/test-results/
+
 *.log
 *.pid
 *.sql
@@ -21,4 +25,6 @@ __pycache__/
 
 backend/media/*
 !backend/media/.gitkeep
+backend/private_media/*
+!backend/private_media/.gitkeep
 secrets/

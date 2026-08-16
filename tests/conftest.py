@@ -12,8 +12,10 @@ os.environ.setdefault("FRONTEND_URL", "http://testserver")
 
 from app.db.database import Base, get_db
 from app.main import app
-from app.models import collab, message, moderation, notification, post, user  # noqa: F401
+from app.models import collab, media, message, moderation, notification, post, user  # noqa: F401
 from app.services.security_state import MemorySecurityState
+from app.services.realtime import MemoryRealtimeBroker
+from app.services.storage import MemoryObjectStorage
 
 
 @pytest.fixture
@@ -37,13 +39,20 @@ async def test_app(tmp_path: Path):
     app.dependency_overrides[get_db] = override_get_db
     original_security_state = getattr(app.state, "security_state", None)
     original_session_local = getattr(app.state, "session_local", None)
+    original_storage = getattr(app.state, "storage", None)
+    original_realtime = getattr(app.state, "realtime", None)
     app.state.security_state = MemorySecurityState()
+    app.state.storage = MemoryObjectStorage()
+    app.state.realtime = MemoryRealtimeBroker()
+    await app.state.realtime.start(__import__("app.routers.chat", fromlist=["manager"]).manager.handle_event)
     app.state.session_local = session_local
     try:
         yield app
     finally:
         app.dependency_overrides.clear()
         await app.state.security_state.close()
+        await app.state.storage.close()
+        await app.state.realtime.close()
         if original_security_state is not None:
             app.state.security_state = original_security_state
         else:
@@ -52,6 +61,14 @@ async def test_app(tmp_path: Path):
             app.state.session_local = original_session_local
         else:
             delattr(app.state, "session_local")
+        if original_storage is not None:
+            app.state.storage = original_storage
+        else:
+            delattr(app.state, "storage")
+        if original_realtime is not None:
+            app.state.realtime = original_realtime
+        else:
+            delattr(app.state, "realtime")
         await engine.dispose()
 
 

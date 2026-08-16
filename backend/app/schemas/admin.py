@@ -4,18 +4,16 @@ from typing import Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.auth import UserPublic
+from app.schemas.common import StrictInput
 
 
-class ModerationReason(BaseModel):
+class ModerationReason(StrictInput):
     reason: str = Field(min_length=5, max_length=500)
 
-    @field_validator("reason")
+    @field_validator("reason", mode="before")
     @classmethod
     def normalize_reason(cls, value: str) -> str:
-        normalized = " ".join(value.strip().split())
-        if len(normalized) < 5:
-            raise ValueError("Reason must be at least 5 characters")
-        return normalized
+        return " ".join(value.strip().split()) if isinstance(value, str) else value
 
 
 class ProfileModerationRequest(ModerationReason):
@@ -65,5 +63,3 @@ class ModerationActionOut(BaseModel):
 
 class AdminDashboard(BaseModel):
     stats: AdminStats
-    recent_users: list[AdminUserOut]
-    recent_actions: list[ModerationActionOut]

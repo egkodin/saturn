@@ -6,9 +6,9 @@ from typing import Any, Optional
 from urllib.parse import urlparse
 from uuid import uuid4
 
+import bcrypt
+import jwt
 from fastapi import Cookie, Depends, HTTPException, Request, Response, WebSocket, status
-from jose import JWTError, jwt
-from passlib.context import CryptContext
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -16,15 +16,15 @@ from app.db.database import get_db
 from app.services.security_state import SecurityStateUnavailable
 
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-
 def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("ascii")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("ascii"))
+    except (TypeError, ValueError, UnicodeError):
+        return False
 
 
 def create_access_token(user_id: int, expires_delta: Optional[timedelta] = None) -> tuple[str, dict[str, Any]]:
@@ -60,7 +60,7 @@ def decode_token(token: str) -> dict[str, Any]:
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         return payload
-    except JWTError as exc:
+    except jwt.InvalidTokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",

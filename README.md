@@ -1,162 +1,174 @@
 # Saturn
 
-Социальная платформа для совместной работы людей и ИИ: лента постов, чат, AI-редактор, профили, поиск, уведомления и история версий документов.
+Saturn — спокойный командный инструмент для совместного создания текстов: лента, профили, комнаты с realtime-чатом, уведомления и редактор с AI-предложениями.
 
-## Что внутри
+## Архитектура
 
-- `backend`: FastAPI + SQLAlchemy + PostgreSQL + Alembic
-- `frontend`: Vanilla HTML/CSS/JS
-- `nginx`: маршрутизация статики, API и WebSocket
-- `docker-compose.yml`: локальный запуск всей системы
+- FastAPI + SQLAlchemy 2 + Alembic;
+- PostgreSQL как источник истины;
+- Redis для refresh-ротации, rate limits, AI-бюджетов, WebSocket leases и Pub/Sub;
+- приватное S3-compatible хранилище; локально — MinIO;
+- vanilla HTML/CSS/JS за Nginx, без frontend-фреймворка;
+- несколько backend-инстансов с восстановлением пропущенной chat-истории из PostgreSQL.
 
-## Что было улучшено
+Runtime и dev-зависимости разделены: `backend/requirements.txt` и `backend/requirements-dev.txt`. Логи приложения идут в stdout. Swagger/OpenAPI доступны только вне production.
 
-- cookie-based auth вместо хранения JWT в `localStorage`
-- профили пользователей и страница `/profile`
-- поиск по пользователям и постам
-- админ-панель `/admin` со статистикой, журналом модерации и удалением постов/комментариев с обязательной причиной
-- уведомления о лайках, комментариях и сообщениях
-- история версий документов и откат в редакторе
-- валидация комнат чата и безопаснее WebSocket-auth
-- логирование в консоль и файл
-- подготовка миграций Alembic
-- pytest + GitHub Actions CI
-- мобильная адаптация ключевых страниц
-- кастомный курсор только на странице ознакомления и только для desktop pointer
+## Быстрый запуск
 
-## Быстрый старт
-
-### 1. Подготовь окружение
+Нужны Docker Compose и `rtk`.
 
 ```bash
-cp .env.example .env
+rtk cp .env.example .env
+rtk openssl rand -hex 32
 ```
 
-Заполни минимум:
-
-```env
-POSTGRES_PASSWORD=your_password
-SECRET_KEY=<результат команды openssl rand -hex 32>
-AI_PROVIDER=zveno
-AI_API_KEY=sk-...
-AI_MODEL=vendor/model
-AI_BASE_URL=https://api.zveno.ai/v1/chat/completions
-```
-
-Сгенерировать ключ можно так:
+Запишите результат второй команды в `SECRET_KEY` файла `.env`, затем:
 
 ```bash
-openssl rand -hex 32
+rtk docker compose up --build --scale backend=2
 ```
 
-### 2. Запусти проект
+Проверка:
 
 ```bash
-docker compose up --build
+rtk curl http://localhost/api/health/live
+rtk curl http://localhost/api/health/ready
 ```
 
-После запуска будут доступны:
+Интерфейс: [http://localhost](http://localhost). MinIO console доступна только локально на [http://127.0.0.1:9001](http://127.0.0.1:9001). База, Redis и MinIO API также публикуются исключительно на loopback; backend наружу не публикуется.
 
-- `http://localhost/` — landing
-- `http://localhost/feed` — лента
-- `http://localhost/chat` — чат
-- `http://localhost/editor` — AI-редактор
-- `http://localhost/profile?u=<username>` — профиль
-- `http://localhost/admin` — админ-панель
-- `http://localhost/api/docs` — Swagger
+Остановить проект без удаления данных:
+
+```bash
+rtk docker compose down
+```
+
+## Конфигурация и секреты
+
+Минимальные настройки находятся в `.env.example`.
+
+- `SECRET_KEY`: случайное значение не короче 32 символов;
+- `POSTGRES_PASSWORD`: отдельный пароль БД;
+- `REDIS_URL`: общий Redis для всех backend-инстансов;
+- `S3_*`: приватный S3 bucket и credentials;
+- `FRONTEND_URL`, `TRUSTED_HOSTS`, `TRUSTED_PROXY_IPS`: точные production origins/hosts/proxy CIDR;
+- `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL`: AI-provider; ключ не попадает клиенту или в логи;
+- `AI_DAILY_REQUEST_LIMIT_*`, `AI_MAX_CONCURRENT_*`: расходы и конкуренция AI;
+- `COOKIE_SECURE=true` и `APP_ENV=production`: обязательны в production.
+
+Production-конфигурация отклоняет HTTP frontend/S3 URL, localhost origins, placeholder secrets и стандартные MinIO credentials. TLS должен завершаться на доверенном edge/proxy перед Nginx; public S3 access включать нельзя.
+
+## Администраторы
+
+Права больше не выдаются автоматически при startup. Команды идемпотентны и отказываются менять удалённый или неактивный аккаунт:
+
+```bash
+rtk docker compose exec backend python -m app.cli admin grant --username alice
+rtk docker compose exec backend python -m app.cli admin revoke --username alice
+```
+
+## Миграция legacy media
+
+Новые uploads сначала декодируются Pillow, ограничиваются 25 MP и 8000×8000, очищаются от metadata, перекодируются в JPEG/PNG/WebP и сохраняются приватно. GIF не принимается.
+
+Legacy import не удаляет исходники. Dry-run проверяет путь, размер и декодирование:
+
+```bash
+rtk docker compose run --rm migrate alembic upgrade 20260816_0007
+rtk docker compose run --rm migrate python -m app.cli media import --dry-run
+rtk docker compose run --rm migrate python -m app.cli media import
+rtk docker compose run --rm migrate python -m app.cli media import --dry-run
+rtk docker compose run --rm migrate alembic upgrade head
+```
+
+Повторный dry-run после импорта должен показать `imported=0 failed=0`. Миграция удаления legacy URL-колонок сама остановится, если остались неперенесённые ссылки.
+
+## Безопасный rollout
+
+Даже для локальных данных сначала создайте backup:
+
+```bash
+rtk mkdir -p backups
+rtk docker compose exec -T db pg_dump -U saturn -Fc -f /tmp/saturn-before-upgrade.dump saturn_db
+rtk docker compose cp db:/tmp/saturn-before-upgrade.dump backups/saturn-before-upgrade.dump
+rtk cp -a backend/media backups/legacy-media
+rtk cp -a backend/private_media backups/legacy-private-media
+```
+
+Затем выполните media flow выше и запустите новые инстансы:
+
+```bash
+rtk docker compose up -d --build --scale backend=2
+rtk curl http://localhost/api/health/ready
+```
+
+Исходные media-файлы сохраняйте до ручной проверки S3 и UI. Миграции `0006`/`0009` прекращают работу при обнаружении некорректных или дублирующихся данных вместо молчаливого исправления.
+
+## Rollback
+
+Остановите приложение, но оставьте БД доступной:
+
+```bash
+rtk docker compose stop nginx backend migrate
+rtk docker compose cp backups/saturn-before-upgrade.dump db:/tmp/saturn-before-upgrade.dump
+rtk docker compose exec -T db pg_restore -U saturn --clean --if-exists -d saturn_db /tmp/saturn-before-upgrade.dump
+rtk cp -a backups/legacy-media/. backend/media/
+rtk cp -a backups/legacy-private-media/. backend/private_media/
+```
+
+После restore запускайте прежний образ/commit. Не используйте `docker compose down -v`: эта команда удалит volumes PostgreSQL и MinIO.
 
 ## Локальная разработка без Docker
 
-### Backend
+Для unit-тестов достаточно Python 3.12:
 
 ```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-alembic upgrade head
-uvicorn app.main:app --reload --port 8000
+rtk python3.12 -m venv .venv
+rtk .venv/bin/pip install -r backend/requirements-dev.txt
+rtk env PYTHONPATH=backend APP_ENV=test SECRET_KEY=test-secret-key-should-be-long-and-random-12345 .venv/bin/pytest -q
 ```
 
-Если база уже была создана до появления Alembic, `alembic upgrade head` теперь аккуратно создаст только отсутствующие таблицы и не попытается пересоздать существующие.
-
-### Frontend
-
-Для корректных маршрутов лучше использовать nginx из `docker compose`.
-Для быстрой вёрсточной проверки можно поднять статический сервер:
+Полный runtime требует PostgreSQL, Redis и S3. После их настройки:
 
 ```bash
-cd frontend
-python3 -m http.server 3000
+rtk env PYTHONPATH=backend .venv/bin/alembic -c backend/alembic.ini upgrade head
+rtk env PYTHONPATH=backend .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-## Миграции
-
-Проект теперь подготовлен под Alembic:
+## Тесты и аудиты
 
 ```bash
-cd backend
-alembic upgrade head
+rtk env PYTHONPATH=backend .venv/bin/pytest -q
+rtk .venv/bin/bandit -r backend/app -ll
+rtk .venv/bin/pip-audit -r backend/requirements.txt
+rtk npm ci --prefix frontend
+rtk npm run test:e2e --prefix frontend -- --list
 ```
 
-Создать новую миграцию:
+Live Playwright + axe smoke требует запущенный Compose stack и Chromium:
 
 ```bash
-alembic revision -m "describe change"
+rtk npm run test:e2e:install --prefix frontend
+rtk npm run test:e2e --prefix frontend
 ```
 
-## Тесты
+CI дополнительно проверяет:
 
-```bash
-pip install -r backend/requirements.txt
-pytest
-```
+- чистый PostgreSQL → head, полный downgrade и повторный upgrade;
+- upgrade существующей схемы `0005` → head;
+- constraints, indexes, cascades и `pg_trgm`;
+- Redis Pub/Sub между двумя broker-инстансами и общий WS connection limit;
+- приватный MinIO round-trip;
+- два backend-инстанса;
+- auth/feed/chat/editor/admin browser smoke и WCAG 2.2 AA;
+- Bandit Medium/High, Gitleaks и `pip-audit`.
 
-Покрыты базовые сценарии:
+## Эксплуатационные свойства
 
-- регистрация и cookie-auth
-- лайки и уведомления
-- поиск
-- валидация чатов
-- версии документов и rollback
-
-## Переменные окружения
-
-Ключевые переменные:
-
-- `APP_ENV=development|test|production`
-- `SECRET_KEY`
-- `ACCESS_COOKIE_NAME`
-- `REFRESH_COOKIE_NAME`
-- `COOKIE_SECURE`
-- `COOKIE_SAMESITE`
-- `AI_PROVIDER`
-- `AI_API_KEY`
-- `AI_MODEL`
-- `AI_BASE_URL`
-- `POSTGRES_*`
-- `FRONTEND_URL`
-- `FRONTEND_EXTRA_ORIGINS`
-- `TRUSTED_HOSTS` — API hostnames через запятую для production/прокси
-- `LOG_LEVEL`
-- `ADMIN_USERNAMES` — список username через запятую; эти пользователи получают права администратора при старте backend
-
-Смотри полный шаблон в `.env.example`.
-
-## Архитектурные заметки
-
-- Лайки защищены уникальным индексом на `(post_id, user_id)`.
-- Документы редактора сохраняют версионную историю в `collab_document_versions`.
-- Уведомления хранятся в отдельной таблице и доступны через `/api/notifications`.
-- Поиск отдает объединённый ответ через `/api/search`.
-- Docker-старт выполняет `alembic upgrade head` перед запуском backend, а само приложение при старте только проверяет доступность базы и больше не меняет схему через `create_all`/ручные DDL.
-
-## CI
-
-Workflow находится в `.github/workflows/ci.yml` и запускает `pytest` на `push` и `pull_request`.
-
-## Ограничения и что можно развивать дальше
-
-- Сейчас уведомления текстовые и без realtime push.
-- Полнотекстовый поиск пока реализован через SQL `ILIKE`, без `tsvector`.
-- Для production лучше добавить rate limiting, CSP/secure headers и нормальную revocation-стратегию для refresh token.
+- `/api/health/live` не обращается к зависимостям;
+- `/api/health/ready` проверяет PostgreSQL, Redis и S3;
+- list API используют opaque keyset cursors, `limit=50`, максимум 100;
+- API errors имеют вид `{"error":{"code","message","fields":[]},"request_id":"..."}`;
+- media cleanup использует `FOR UPDATE SKIP LOCKED` и exponential backoff;
+- WebSocket payload ограничен 64 KiB, send queue bounded, leases обновляются каждые 30 секунд;
+- AI context ограничен текущим документом и историей той же сессии, а применение защищено optimistic revision.

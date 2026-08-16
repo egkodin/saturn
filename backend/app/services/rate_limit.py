@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from ipaddress import ip_address, ip_network
+
 from fastapi import HTTPException, Request, Response
 
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.services.security_state import RateLimitOutcome, SecurityStateUnavailable
 
@@ -10,10 +13,24 @@ logger = get_logger("app.security")
 
 
 def get_client_ip(request: Request) -> str:
-    forwarded_for = request.headers.get("x-forwarded-for", "")
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    peer_ip = request.client.host if request.client else "unknown"
+    try:
+        peer = ip_address(peer_ip)
+        trusted = any(
+            peer in ip_network(entry, strict=False)
+            for entry in settings.trusted_proxy_ips
+        )
+    except ValueError:
+        trusted = False
+    if trusted:
+        forwarded_for = request.headers.get("x-forwarded-for", "").strip()
+        if forwarded_for:
+            candidate = forwarded_for.split(",", 1)[0].strip()
+            try:
+                return str(ip_address(candidate))
+            except ValueError:
+                pass
+    return peer_ip
 
 
 def apply_rate_limit_headers(response: Response, outcome: RateLimitOutcome) -> None:
@@ -39,7 +56,7 @@ async def enforce_rate_limit(
             window_seconds=window_seconds,
         )
     except SecurityStateUnavailable as exc:
-        logger.warning("Security limiter unavailable for scope=%s key=%s", scope, key)
+        logger.warning("Security limiter unavailable for scope=%s", scope)
         if fail_closed:
             raise HTTPException(status_code=503, detail="Security service temporarily unavailable") from exc
         return RateLimitOutcome(
@@ -51,7 +68,7 @@ async def enforce_rate_limit(
         )
 
     if not outcome.allowed:
-        logger.warning("Rate limit hit for scope=%s key=%s retry_after=%s", scope, key, outcome.retry_after)
+        logger.warning("Rate limit hit for scope=%s retry_after=%s", scope, outcome.retry_after)
         raise HTTPException(
             status_code=429,
             detail="Too many requests",

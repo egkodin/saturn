@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.config import settings
+from app.core.pagination import decode_cursor, encode_cursor
 from app.core.security import get_current_admin
 from app.db.database import get_db
 from app.models.moderation import ModerationAction
+from app.models.media import MediaObject
 from app.models.notification import Notification, NotificationType
 from app.models.post import Comment, Post, PostLike
 from app.models.user import User
@@ -24,7 +24,11 @@ from app.schemas.admin import (
     ModerationReason,
     ProfileModerationRequest,
 )
+from app.schemas.common import Page
+from app.services.media import mark_media_delete_pending
 from app.services.notifications import create_notification
+from app.services.rate_limit import enforce_rate_limit
+from app.services.realtime import RealtimeUnavailable
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -42,19 +46,15 @@ def _trim_snapshot(value: Optional[str], limit: int = 1200) -> Optional[str]:
     return value[: limit - 1] + "…"
 
 
-def _resolve_media_path(url: Optional[str]) -> Optional[Path]:
-    if not url or not url.startswith("/api/media/"):
-        return None
-    relative_path = url.removeprefix("/api/media/").lstrip("/")
-    candidate = (settings.media_path / relative_path).resolve()
-    media_root = settings.media_path.resolve()
-    if media_root in candidate.parents or candidate == media_root:
-        return candidate
-    return None
-
-
-async def _count(db: AsyncSession, statement) -> int:
-    return int((await db.execute(statement)).scalar_one() or 0)
+async def _limit_admin_mutation(request: Request, admin: User) -> None:
+    await enforce_rate_limit(
+        request,
+        scope="admin:mutation",
+        key=str(admin.id),
+        limit=30,
+        window_seconds=60,
+        fail_closed=True,
+    )
 
 
 async def _record_action(
@@ -110,66 +110,107 @@ async def dashboard(
     admin: User = Depends(get_current_admin),
 ):
     since = _now() - timedelta(hours=24)
-    stats = AdminStats(
-        total_users=await _count(db, select(func.count(User.id))),
-        active_users=await _count(db, select(func.count(User.id)).where(User.is_active.is_(True))),
-        inactive_users=await _count(db, select(func.count(User.id)).where(User.is_active.is_(False))),
-        admins=await _count(db, select(func.count(User.id)).where(User.is_admin.is_(True))),
-        published_posts=await _count(db, select(func.count(Post.id)).where(Post.is_published.is_(True))),
-        hidden_posts=await _count(db, select(func.count(Post.id)).where(Post.is_published.is_(False))),
-        visible_comments=await _count(db, select(func.count(Comment.id)).where(Comment.is_deleted.is_(False))),
-        hidden_comments=await _count(db, select(func.count(Comment.id)).where(Comment.is_deleted.is_(True))),
-        likes=await _count(db, select(func.count(PostLike.id))),
-        unread_notifications=await _count(db, select(func.count(Notification.id)).where(Notification.is_read.is_(False))),
-        new_users_24h=await _count(db, select(func.count(User.id)).where(User.created_at >= since)),
-        moderation_actions=await _count(db, select(func.count(ModerationAction.id))),
+    counts = await db.execute(
+        select(
+            select(func.count(User.id)).scalar_subquery().label("total_users"),
+            select(func.count(User.id)).where(User.is_active.is_(True)).scalar_subquery().label("active_users"),
+            select(func.count(User.id)).where(User.is_active.is_(False)).scalar_subquery().label("inactive_users"),
+            select(func.count(User.id)).where(User.is_admin.is_(True)).scalar_subquery().label("admins"),
+            select(func.count(Post.id)).where(Post.is_published.is_(True)).scalar_subquery().label("published_posts"),
+            select(func.count(Post.id)).where(Post.is_published.is_(False)).scalar_subquery().label("hidden_posts"),
+            select(func.count(Comment.id)).where(Comment.is_deleted.is_(False)).scalar_subquery().label("visible_comments"),
+            select(func.count(Comment.id)).where(Comment.is_deleted.is_(True)).scalar_subquery().label("hidden_comments"),
+            select(func.count(PostLike.id)).scalar_subquery().label("likes"),
+            select(func.count(Notification.id)).where(Notification.is_read.is_(False)).scalar_subquery().label("unread_notifications"),
+            select(func.count(User.id)).where(User.created_at >= since).scalar_subquery().label("new_users_24h"),
+            select(func.count(ModerationAction.id)).scalar_subquery().label("moderation_actions"),
+        )
     )
-
-    users_result = await db.execute(select(User).order_by(User.created_at.desc()).limit(20))
-    actions_result = await db.execute(
-        select(ModerationAction)
-        .options(selectinload(ModerationAction.admin), selectinload(ModerationAction.target_user))
-        .order_by(ModerationAction.created_at.desc())
-        .limit(20)
-    )
-    return AdminDashboard(
-        stats=stats,
-        recent_users=[AdminUserOut.model_validate(user, from_attributes=True) for user in users_result.scalars().all()],
-        recent_actions=[
-            ModerationActionOut.model_validate(action, from_attributes=True)
-            for action in actions_result.scalars().all()
-        ],
-    )
+    return AdminDashboard(stats=AdminStats(**dict(counts.one()._mapping)))
 
 
-@router.get("/users", response_model=list[AdminUserOut])
+@router.get("/users", response_model=Page[AdminUserOut])
 async def users(
     q: str = Query("", max_length=80),
-    limit: int = Query(20, ge=1, le=100),
+    cursor: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
-    statement = select(User).order_by(User.created_at.desc()).limit(limit)
+    statement = select(User)
     term = q.strip()
     if term:
-        pattern = f"%{term}%"
+        pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         statement = (
             select(User)
-            .where((User.username.ilike(pattern)) | (User.display_name.ilike(pattern)) | (User.email.ilike(pattern)))
-            .order_by(User.created_at.desc())
-            .limit(limit)
+            .where(
+                (User.username.ilike(pattern, escape="\\"))
+                | (User.display_name.ilike(pattern, escape="\\"))
+                | (User.email.ilike(pattern, escape="\\"))
+            )
         )
-    result = await db.execute(statement)
-    return [AdminUserOut.model_validate(user, from_attributes=True) for user in result.scalars().all()]
+    decoded = decode_cursor(cursor)
+    if decoded:
+        created_at, item_id = decoded
+        statement = statement.where(
+            or_(User.created_at < created_at, and_(User.created_at == created_at, User.id < item_id))
+        )
+    result = await db.execute(statement.order_by(desc(User.created_at), desc(User.id)).limit(limit + 1))
+    rows = list(result.scalars().all())
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    serialized = []
+    for user in items:
+        payload = AdminUserOut.model_validate(user, from_attributes=True)
+        payload.avatar_url = f"/api/media/{user.avatar_media_id}" if user.avatar_media_id else None
+        serialized.append(payload)
+    return Page(
+        items=serialized,
+        next_cursor=encode_cursor(items[-1].created_at, items[-1].id) if has_more and items else None,
+    )
 
 
-@router.delete("/posts/{post_id}", status_code=204)
+@router.get("/actions", response_model=Page[ModerationActionOut])
+async def moderation_actions(
+    cursor: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    statement = select(ModerationAction).options(
+        selectinload(ModerationAction.admin),
+        selectinload(ModerationAction.target_user),
+    )
+    decoded = decode_cursor(cursor)
+    if decoded:
+        created_at, item_id = decoded
+        statement = statement.where(
+            or_(
+                ModerationAction.created_at < created_at,
+                and_(ModerationAction.created_at == created_at, ModerationAction.id < item_id),
+            )
+        )
+    result = await db.execute(
+        statement.order_by(desc(ModerationAction.created_at), desc(ModerationAction.id)).limit(limit + 1)
+    )
+    rows = list(result.scalars().all())
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    return Page(
+        items=[ModerationActionOut.model_validate(item, from_attributes=True) for item in items],
+        next_cursor=encode_cursor(items[-1].created_at, items[-1].id) if has_more and items else None,
+    )
+
+
+@router.post("/posts/{post_id}/hide", status_code=204)
 async def hide_post(
     post_id: int,
     data: ModerationReason,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
+    await _limit_admin_mutation(request, admin)
     result = await db.execute(select(Post).options(selectinload(Post.author)).where(Post.id == post_id))
     post = result.scalar_one_or_none()
     if not post:
@@ -181,8 +222,10 @@ async def hide_post(
     post.moderation_reason = data.reason
     post.moderated_at = _now()
     post.moderated_by_id = admin.id
-    image_path = _resolve_media_path(post.image_url)
-    post.image_url = None
+    if post.image_media_id:
+        media_result = await db.execute(select(MediaObject).where(MediaObject.id == post.image_media_id))
+        mark_media_delete_pending(media_result.scalar_one_or_none())
+        post.image_media_id = None
     db.add(post)
     await _record_action(
         db,
@@ -201,17 +244,17 @@ async def hide_post(
         body=f"Причина: {data.reason}",
         link="/feed",
     )
-    if image_path and image_path.exists():
-        image_path.unlink(missing_ok=True)
 
 
-@router.delete("/comments/{comment_id}", status_code=204)
+@router.post("/comments/{comment_id}/hide", status_code=204)
 async def hide_comment(
     comment_id: int,
     data: ModerationReason,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
+    await _limit_admin_mutation(request, admin)
     result = await db.execute(
         select(Comment).options(selectinload(Comment.author), selectinload(Comment.post)).where(Comment.id == comment_id)
     )
@@ -249,9 +292,11 @@ async def hide_comment(
 async def reset_user_profile(
     user_id: int,
     data: ProfileModerationRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
+    await _limit_admin_mutation(request, admin)
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -261,15 +306,17 @@ async def reset_user_profile(
     if user.is_admin:
         raise HTTPException(status_code=400, detail="Admin profiles cannot be reset")
 
-    old_identity = f"@{user.username} / {user.display_name or ''} / {user.avatar_url or ''}".strip()
-    old_avatar_path = _resolve_media_path(user.avatar_url) if data.reset_avatar else None
+    old_identity = f"@{user.username} / {user.display_name or ''} / media:{user.avatar_media_id or '-'}".strip()
     reset_parts: list[str] = []
     if data.reset_username:
         user.username = await _unique_reset_username(db, user.id)
         user.display_name = f"Пользователь {user.id}"
         reset_parts.append("ник")
     if data.reset_avatar:
-        user.avatar_url = None
+        if user.avatar_media_id:
+            media_result = await db.execute(select(MediaObject).where(MediaObject.id == user.avatar_media_id))
+            mark_media_delete_pending(media_result.scalar_one_or_none())
+        user.avatar_media_id = None
         reset_parts.append("фото профиля")
     db.add(user)
     reset_label = " и ".join(reset_parts)
@@ -290,17 +337,17 @@ async def reset_user_profile(
         body=f"Сброшено: {reset_label}. Причина: {data.reason}",
         link=f"/profile?u={user.username}",
     )
-    if old_avatar_path and old_avatar_path.exists():
-        old_avatar_path.unlink(missing_ok=True)
 
 
 @router.post("/users/{user_id}/ban", status_code=204)
 async def ban_user(
     user_id: int,
     data: ModerationReason,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
+    await _limit_admin_mutation(request, admin)
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -331,3 +378,10 @@ async def ban_user(
         body=f"Причина: {data.reason}",
         link=None,
     )
+    await db.commit()
+    try:
+        await request.app.state.realtime.publish(
+            {"type": "control", "action": "ban", "user_id": user.id}
+        )
+    except RealtimeUnavailable:
+        logger.warning("User banned but realtime control event was unavailable user_id=%s", user.id)
