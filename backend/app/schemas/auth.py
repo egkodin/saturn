@@ -1,39 +1,45 @@
 from datetime import datetime
 from typing import Optional
+from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.models.user import AccountType
+from app.schemas.common import StrictInput
 
 
-class UserRegister(BaseModel):
-    username: str
-    email: EmailStr
-    password: str
-    display_name: Optional[str] = None
+class UserRegister(StrictInput):
+    username: str = Field(min_length=3, max_length=50)
+    email: EmailStr = Field(max_length=255)
+    password: str = Field(min_length=8, max_length=72)
+    display_name: Optional[str] = Field(default=None, max_length=100)
 
-    @field_validator("username")
+    @field_validator("username", mode="before")
     @classmethod
     def username_valid(cls, v):
-        if len(v) < 3:
-            raise ValueError("Username must be at least 3 characters")
-        if not v.replace("_", "").replace("-", "").isalnum():
+        if not isinstance(v, str):
+            return v
+        normalized = v.strip().lower()
+        if not normalized.replace("_", "").replace("-", "").isalnum():
             raise ValueError("Username can only contain letters, numbers, - and _")
-        return v.lower()
+        return normalized
 
     @field_validator("password")
     @classmethod
     def password_valid(cls, v):
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters")
         if len(v.encode("utf-8")) > 72:
             raise ValueError("Password must be at most 72 bytes")
         return v
 
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def normalize_display_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
-class UserLogin(BaseModel):
-    username: str
-    password: str
+
+class UserLogin(StrictInput):
+    username: str = Field(min_length=1, max_length=50)
+    password: str = Field(min_length=1, max_length=72)
 
     @field_validator("username")
     @classmethod
@@ -46,7 +52,7 @@ class UserPublic(BaseModel):
     username: str
     display_name: Optional[str]
     bio: Optional[str]
-    avatar_url: Optional[str]
+    avatar_url: Optional[str] = None
     account_type: AccountType
     reputation: int
     is_verified: bool
@@ -57,19 +63,38 @@ class UserPublic(BaseModel):
 
 
 class CurrentUserPublic(UserPublic):
-    tokens: int
     is_admin: bool = False
 
 
-class UserUpdate(BaseModel):
+class UserUpdate(StrictInput):
     display_name: Optional[str] = Field(default=None, max_length=100)
     bio: Optional[str] = Field(default=None, max_length=500)
-    avatar_url: Optional[str] = Field(default=None, max_length=512)
+    avatar_id: Optional[str] = Field(default=None, max_length=36)
+
+    @field_validator("display_name", "bio", mode="before")
+    @classmethod
+    def normalize_profile_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("avatar_id", mode="before")
+    @classmethod
+    def validate_avatar_id(cls, value):
+        return str(UUID(str(value))) if value is not None else None
+
+
+class PasswordConfirmation(StrictInput):
+    password: str = Field(min_length=1, max_length=72)
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes")
+        return value
 
 
 class UserProfile(UserPublic):
     is_me: bool = False
-    tokens: Optional[int] = None
 
 
 class AuthSessionResponse(BaseModel):

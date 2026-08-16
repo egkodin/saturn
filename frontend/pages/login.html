@@ -5,92 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Войти — Saturn</title>
 <link rel="stylesheet" href="/static/css/app.css?v=20260510-admin">
-<style>
-  body {
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    min-height:100vh;
-    padding:2rem 1rem;
-  }
-  body::after {
-    content:"";
-    position:fixed;
-    inset:0;
-    background:
-      radial-gradient(circle at top left, rgba(45,212,191,.09), transparent 30%),
-      radial-gradient(circle at right 20%, rgba(200,168,75,.12), transparent 32%),
-      radial-gradient(circle at bottom, rgba(154,128,255,.08), transparent 35%);
-    pointer-events:none;
-    z-index:-2;
-  }
-  .auth-wrap {
-    width:100%;
-    max-width:460px;
-    padding:2rem;
-    background:linear-gradient(180deg, rgba(18,15,42,.92), rgba(9,8,24,.96));
-    border:1px solid rgba(255,255,255,.08);
-    border-radius:32px;
-    box-shadow:0 30px 80px rgba(0,0,0,.32);
-    backdrop-filter:blur(22px);
-  }
-  .auth-logo {
-    font-family:var(--ff-sans);
-    font-weight:800;
-    font-size:1.2rem;
-    letter-spacing:.18em;
-    color:var(--gold);
-    display:flex;
-    align-items:center;
-    gap:.6rem;
-    margin-bottom:2rem;
-    text-decoration:none;
-  }
-  .auth-title {
-    font-family:var(--ff-sans);
-    font-size:2rem;
-    font-weight:700;
-    line-height:1.05;
-    letter-spacing:-.03em;
-    margin-bottom:.45rem;
-  }
-  .auth-sub {
-    color:var(--muted);
-    font-size:.98rem;
-    line-height:1.7;
-    margin-bottom:1.8rem;
-  }
-  .auth-footer { margin-top:1.5rem; text-align:center; font-size:.9rem; color:var(--muted); }
-  .auth-footer a { color:var(--gold); text-decoration:none; }
-  .stars-bg {
-    position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:-1;
-  }
-  .star {
-    position:absolute; width:1px; height:1px;
-    background:white; border-radius:50%; animation:twinkle linear infinite;
-  }
-  @keyframes twinkle { 0%,100%{opacity:.1} 50%{opacity:.7} }
-</style>
+
+  <link rel="stylesheet" href="/static/css/pages/pages-login.css">
 </head>
 <body class="app-shell">
-<div class="stars-bg" id="stars"></div>
 <div class="auth-wrap">
   <a href="/" class="auth-logo"><span class="ring-icon"></span>SATURN</a>
   <h1 class="auth-title">Добро пожаловать</h1>
   <p class="auth-sub">Войди в свой аккаунт</p>
 
-  <div class="form-group">
-    <label>Имя пользователя</label>
-    <input type="text" id="username" placeholder="@username" autocomplete="username">
-    <div class="form-error" id="err-username"></div>
-  </div>
-  <div class="form-group">
-    <label>Пароль</label>
-    <input type="password" id="password" placeholder="••••••••" autocomplete="current-password">
-    <div class="form-error" id="err-password"></div>
-  </div>
-  <div class="form-error" id="err-global" style="margin-bottom:.75rem"></div>
-  <button class="btn-primary" id="login-btn" onclick="doLogin()">Войти</button>
+  <form id="login-form">
+    <div class="form-group">
+      <label for="username">Имя пользователя</label>
+      <input type="text" id="username" placeholder="@username" autocomplete="username" aria-describedby="err-username">
+      <div class="form-error" id="err-username"></div>
+    </div>
+    <div class="form-group">
+      <label for="password">Пароль</label>
+      <input type="password" id="password" placeholder="••••••••" autocomplete="current-password" aria-describedby="err-password">
+      <div class="form-error" id="err-password"></div>
+    </div>
+    <div class="form-error" id="err-global" role="alert" aria-live="polite" hidden></div>
+    <button class="btn-primary" id="login-btn" type="submit">Войти</button>
+  </form>
 
   <div class="auth-footer">
     Нет аккаунта? <a href="/register">Зарегистрироваться</a>
@@ -98,48 +35,7 @@
 </div>
 
 <script src="/static/js/api.js?v=20260510-admin"></script>
-<script>
-  API.bootstrapSession().then((user) => {
-    if (user) window.location.href = "/feed";
-  });
-  readyPage();
 
-  // Stars
-  const sb = document.getElementById('stars');
-  for (let i = 0; i < 80; i++) {
-    const s = document.createElement('div');
-    s.className = 'star';
-    s.style.cssText = `left:${Math.random()*100}%;top:${Math.random()*100}%;
-      opacity:${Math.random()*.6+.1};animation-duration:${3+Math.random()*5}s;
-      animation-delay:${Math.random()*5}s`;
-    sb.appendChild(s);
-  }
-
-  document.getElementById('password').addEventListener('keydown', e => {
-    if (e.key === 'Enter') doLogin();
-  });
-
-  async function doLogin() {
-    const btn = document.getElementById('login-btn');
-    const username = document.getElementById('username').value.trim();
-    const password = document.getElementById('password').value;
-
-    document.querySelectorAll('.form-error').forEach(e => e.textContent = '');
-    if (!username) { document.getElementById('err-username').textContent = 'Введи имя пользователя'; return; }
-    if (!password) { document.getElementById('err-password').textContent = 'Введи пароль'; return; }
-
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span>';
-
-    try {
-      await API.login(username, password);
-      window.location.href = '/feed';
-    } catch (e) {
-      document.getElementById('err-global').textContent = e.detail || 'Неверные данные для входа';
-      btn.disabled = false;
-      btn.textContent = 'Войти';
-    }
-  }
-</script>
+<script src="/static/js/pages/pages-login.js" defer></script>
 </body>
 </html>

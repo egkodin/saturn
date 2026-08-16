@@ -2,7 +2,7 @@ import enum
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, Enum as SAEnum, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum as SAEnum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
@@ -16,6 +16,7 @@ class AccountType(str, enum.Enum):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (CheckConstraint("reputation >= 0", name="ck_users_reputation_nonnegative"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
@@ -23,18 +24,22 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[Optional[str]] = mapped_column(String(100))
     bio: Mapped[Optional[str]] = mapped_column(Text)
-    avatar_url: Mapped[Optional[str]] = mapped_column(String(512))
+    avatar_media_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("media_objects.id", ondelete="SET NULL"),
+        unique=True,
+        nullable=True,
+    )
     account_type: Mapped[AccountType] = mapped_column(
         SAEnum(AccountType), default=AccountType.human, nullable=False
     )
 
-    # Reputation / contribution economy
     reputation: Mapped[int] = mapped_column(Integer, default=0)
-    tokens: Mapped[int] = mapped_column(Integer, default=100)  # starting tokens
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
@@ -62,6 +67,17 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
         lazy="select",
+    )
+    media_objects: Mapped[List["MediaObject"]] = relationship(
+        "MediaObject",
+        back_populates="owner",
+        foreign_keys="MediaObject.owner_id",
+        lazy="select",
+    )
+    avatar_media: Mapped[Optional["MediaObject"]] = relationship(
+        "MediaObject",
+        foreign_keys=[avatar_media_id],
+        post_update=True,
     )
 
     def __repr__(self):

@@ -4,8 +4,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from PIL import Image
 from httpx import ASGITransport, AsyncClient
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException
 from sqlalchemy import select
 from starlette.datastructures import Headers
 
@@ -14,10 +15,19 @@ from app.core.security import get_websocket_token, require_valid_websocket_origi
 from app.models.message import Message
 from app.models.notification import Notification, NotificationType
 from app.models.user import User
-from app.services.uploads import save_limited_upload
 
 
 TEST_ORIGIN = "http://testserver"
+
+
+def valid_png() -> bytes:
+    output = io.BytesIO()
+    Image.new("RGB", (2, 2), color=(40, 80, 120)).save(output, format="PNG")
+    return output.getvalue()
+
+
+def error_message(response) -> str:
+    return response.json()["error"]["message"]
 
 
 async def prime_csrf(client: AsyncClient) -> dict[str, str]:
@@ -67,6 +77,7 @@ class MockStreamResponse:
         self._lines = lines
         self._json_data = json_data
         self.text = text
+        self.headers = {}
         self.request = httpx.Request("POST", "https://api.zveno.ai/v1/chat/completions")
 
     async def __aenter__(self):
@@ -91,6 +102,9 @@ class MockStreamResponse:
     async def aiter_lines(self):
         for line in self._lines:
             yield line
+
+    async def aread(self):
+        return self.text.encode()
 
 
 class MockAsyncClient:
@@ -144,7 +158,7 @@ async def test_csrf_blocks_missing_origin(client: AsyncClient):
         headers={settings.CSRF_HEADER_NAME: client.cookies.get(settings.CSRF_COOKIE_NAME)},
     )
     assert response.status_code == 403
-    assert response.json()["detail"] == "Origin validation failed"
+    assert error_message(response) == "Origin validation failed"
 
 
 async def test_csrf_blocks_missing_header(client: AsyncClient):
@@ -159,7 +173,7 @@ async def test_csrf_blocks_missing_header(client: AsyncClient):
         headers={"Origin": TEST_ORIGIN},
     )
     assert response.status_code == 403
-    assert response.json()["detail"] == "CSRF validation failed"
+    assert error_message(response) == "CSRF validation failed"
 
 
 async def test_csrf_blocks_invalid_header_on_authenticated_write(client: AsyncClient):
@@ -173,7 +187,7 @@ async def test_csrf_blocks_invalid_header_on_authenticated_write(client: AsyncCl
         },
     )
     assert response.status_code == 403
-    assert response.json()["detail"] == "CSRF validation failed"
+    assert error_message(response) == "CSRF validation failed"
 
 
 async def test_csrf_allows_valid_authenticated_write(client: AsyncClient):
@@ -278,7 +292,8 @@ async def test_search_returns_users_and_posts(client: AsyncClient):
 
 async def test_search_rejects_blank_query(client: AsyncClient):
     response = await client.get("/api/search/", params={"q": "   "})
-    assert response.status_code == 400
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
 
 
 async def test_public_profile_and_search_do_not_expose_tokens(test_app):
@@ -305,11 +320,18 @@ async def test_user_posts_are_paginated(client: AsyncClient):
         )
         assert response.status_code == 201
 
-    response = await client.get("/api/auth/users/pager/posts", params={"skip": 1, "limit": 1})
+    response = await client.get("/api/auth/users/pager/posts", params={"limit": 1})
     assert response.status_code == 200
     payload = response.json()
-    assert len(payload) == 1
-    assert payload[0]["title"] == "Post 1"
+    assert len(payload["items"]) == 1
+    assert payload["items"][0]["title"] == "Post 2"
+    assert payload["next_cursor"]
+
+    second = await client.get(
+        "/api/auth/users/pager/posts",
+        params={"limit": 1, "cursor": payload["next_cursor"]},
+    )
+    assert second.json()["items"][0]["title"] == "Post 1"
 
 
 async def test_admin_post_moderation_requires_reason_and_notifies_author(test_app):
@@ -327,17 +349,15 @@ async def test_admin_post_moderation_requires_reason_and_notifies_author(test_ap
             await register_user(admin, "adminuser", "admin@example.com")
             await promote_to_admin(test_app, "adminuser")
 
-            missing_reason = await admin.request(
-                "DELETE",
-                f"/api/admin/posts/{post_id}",
+            missing_reason = await admin.post(
+                f"/api/admin/posts/{post_id}/hide",
                 json={"reason": "bad"},
                 headers=await prime_csrf(admin),
             )
             assert missing_reason.status_code == 422
 
-            deleted = await admin.request(
-                "DELETE",
-                f"/api/admin/posts/{post_id}",
+            deleted = await admin.post(
+                f"/api/admin/posts/{post_id}/hide",
                 json={"reason": "Нарушает правила сообщества"},
                 headers=await prime_csrf(admin),
             )
@@ -345,7 +365,7 @@ async def test_admin_post_moderation_requires_reason_and_notifies_author(test_ap
 
         feed = await author.get("/api/posts/")
         assert feed.status_code == 200
-        assert feed.json() == []
+        assert feed.json()["items"] == []
         detail = await author.get(f"/api/posts/{post_id}")
         assert detail.status_code == 404
         comments = await author.get(f"/api/posts/{post_id}/comments")
@@ -356,7 +376,7 @@ async def test_admin_post_moderation_requires_reason_and_notifies_author(test_ap
             headers=await prime_csrf(author),
         )
         assert add_comment.status_code == 404
-        like = await author.post(f"/api/posts/{post_id}/like", headers=await prime_csrf(author))
+        like = await author.put(f"/api/posts/{post_id}/like", headers=await prime_csrf(author))
         assert like.status_code == 404
         update = await author.patch(
             f"/api/posts/{post_id}",
@@ -366,8 +386,8 @@ async def test_admin_post_moderation_requires_reason_and_notifies_author(test_ap
         assert update.status_code == 404
         notifications = await author.get("/api/notifications/")
         assert notifications.status_code == 200
-        assert notifications.json()[0]["title"] == "Пост удалён модератором"
-        assert "Нарушает правила" in notifications.json()[0]["body"]
+        assert notifications.json()["items"][0]["title"] == "Пост удалён модератором"
+        assert "Нарушает правила" in notifications.json()["items"][0]["body"]
 
 
 async def test_admin_comment_moderation_hides_comment_and_notifies_author(test_app):
@@ -390,9 +410,8 @@ async def test_admin_comment_moderation_hides_comment_and_notifies_author(test_a
         async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as admin:
             await register_user(admin, "commentadmin", "commentadmin@example.com")
             await promote_to_admin(test_app, "commentadmin")
-            deleted = await admin.request(
-                "DELETE",
-                f"/api/admin/comments/{comment_id}",
+            deleted = await admin.post(
+                f"/api/admin/comments/{comment_id}/hide",
                 json={"reason": "Оскорбление участников"},
                 headers=await prime_csrf(admin),
             )
@@ -400,11 +419,12 @@ async def test_admin_comment_moderation_hides_comment_and_notifies_author(test_a
 
         post = await author.get(f"/api/posts/{post_id}")
         assert post.status_code == 200
-        assert post.json()["comments"] == []
+        comments = await author.get(f"/api/posts/{post_id}/comments")
+        assert comments.json()["items"] == []
         notifications = await author.get("/api/notifications/")
         assert notifications.status_code == 200
-        assert notifications.json()[0]["title"] == "Комментарий удалён модератором"
-        assert "Оскорбление" in notifications.json()[0]["body"]
+        assert notifications.json()["items"][0]["title"] == "Комментарий удалён модератором"
+        assert "Оскорбление" in notifications.json()["items"][0]["body"]
 
 
 async def test_admin_profile_reset_requires_selected_target(test_app):
@@ -438,9 +458,9 @@ async def test_admin_can_ban_user_and_banned_user_loses_access(test_app):
             )
             assert response.status_code == 204
 
-            dashboard = await admin.get("/api/admin/dashboard")
-            assert dashboard.status_code == 200
-            assert any(action["action"] == "ban_user" for action in dashboard.json()["recent_actions"])
+            actions = await admin.get("/api/admin/actions")
+            assert actions.status_code == 200
+            assert any(action["action"] == "ban_user" for action in actions.json()["items"])
 
         me = await target.get("/api/auth/me")
         assert me.status_code == 403
@@ -607,7 +627,165 @@ async def test_group_member_add_is_owner_only_and_history_starts_at_join(test_ap
         )
         history = await mallory.get(f"/api/chat/rooms/{room_id}/messages")
         assert history.status_code == 200
-        assert history.json() == []
+        assert history.json()["items"] == []
+
+
+async def test_room_summary_is_generated_and_persisted(client: AsyncClient, test_app, monkeypatch):
+    monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
+    monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-4.1-mini")
+
+    summary = (
+        '{"decisions":["Выпустить текущую версию."],'
+        '"completed":["Проверили редактор."],'
+        '"open_tasks":["Добавить итог встречи."],'
+        '"ownership":["@summaryowner отвечает за релиз."],'
+        '"next_steps":["Сохранить задачи из переписки."]}'
+    )
+
+    # JSON encode the streamed content exactly as a provider would.
+    def encoded_response(method, url, headers, payload):
+        import json
+
+        return MockStreamResponse(
+            200,
+            [f'data: {{"choices":[{{"delta":{{"content":{json.dumps(summary)}}},"finish_reason":"stop"}}]}}', "data: [DONE]"],
+        )
+
+    MockAsyncClient.response_factory = encoded_response
+    monkeypatch.setattr("app.services.ai._client", MockAsyncClient())
+
+    registration = await register_user(client, "summaryowner", "summaryowner@example.com")
+    user_id = registration.json()["user"]["id"]
+    room = await client.post(
+        "/api/chat/rooms",
+        json={"name": "Release", "member_usernames": []},
+        headers=await prime_csrf(client),
+    )
+    room_id = room.json()["id"]
+    async with test_app.state.session_local() as session:
+        session.add(Message(room_id=room_id, sender_id=user_id, content="Решили выпускать. Я отвечаю за релиз."))
+        await session.commit()
+
+    response = await client.post(
+        f"/api/chat/rooms/{room_id}/summary",
+        headers=await prime_csrf(client),
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["decisions"] == ["Выпустить текущую версию."]
+
+    context = await client.get(f"/api/chat/rooms/{room_id}/context")
+    assert context.status_code == 200
+    assert context.json()["latest_summary"]["next_steps"] == ["Сохранить задачи из переписки."]
+
+
+async def test_room_task_suggestions_are_saved_only_when_selected(client: AsyncClient, monkeypatch):
+    import json
+
+    monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
+    monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-4.1-mini")
+    suggestions = {
+        "tasks": [
+            {
+                "title": "Проверить релиз",
+                "description": "Пройти основной сценарий перед публикацией.",
+                "priority": "high",
+                "assignee_username": "taskowner",
+            },
+            {
+                "title": "Обновить заметки",
+                "description": "Зафиксировать следующий шаг.",
+                "priority": "medium",
+                "assignee_username": None,
+            },
+        ]
+    }
+
+    def make_response(method, url, headers, payload):
+        content = json.dumps(suggestions, ensure_ascii=False)
+        return MockStreamResponse(
+            200,
+            [f'data: {{"choices":[{{"delta":{{"content":{json.dumps(content)}}},"finish_reason":"stop"}}]}}', "data: [DONE]"],
+        )
+
+    MockAsyncClient.response_factory = make_response
+    monkeypatch.setattr("app.services.ai._client", MockAsyncClient())
+
+    await register_user(client, "taskowner", "taskowner@example.com")
+    room = await client.post(
+        "/api/chat/rooms",
+        json={"name": "Tasks", "member_usernames": []},
+        headers=await prime_csrf(client),
+    )
+    room_id = room.json()["id"]
+    suggested = await client.post(
+        f"/api/chat/rooms/{room_id}/task-suggestions",
+        headers=await prime_csrf(client),
+    )
+    assert suggested.status_code == 200, suggested.text
+    assert len(suggested.json()["tasks"]) == 2
+
+    before_save = await client.get(f"/api/chat/rooms/{room_id}/context")
+    assert before_save.json()["tasks"] == []
+
+    selected = suggested.json()["tasks"][:1]
+    first_save = await client.post(
+        f"/api/chat/rooms/{room_id}/tasks",
+        json={"tasks": selected},
+        headers=await prime_csrf(client),
+    )
+    assert first_save.status_code == 201, first_save.text
+    task = first_save.json()[0]
+    assert task["assignee_username"] == "taskowner"
+
+    repeated = await client.post(
+        f"/api/chat/rooms/{room_id}/tasks",
+        json={"tasks": selected},
+        headers=await prime_csrf(client),
+    )
+    assert repeated.status_code == 201
+    assert repeated.json()[0]["id"] == task["id"]
+
+    completed = await client.patch(
+        f"/api/chat/rooms/{room_id}/tasks/{task['id']}",
+        json={"status": "done"},
+        headers=await prime_csrf(client),
+    )
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "done"
+
+
+async def test_code_colleague_reply_is_kept_in_room_context(client: AsyncClient, monkeypatch):
+    monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
+    monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-4.1-mini")
+
+    def make_response(method, url, headers, payload):
+        return MockStreamResponse(
+            200,
+            ['data: {"choices":[{"delta":{"content":"Главный риск — незакрытый тест."},"finish_reason":"stop"}]}', "data: [DONE]"],
+        )
+
+    MockAsyncClient.response_factory = make_response
+    monkeypatch.setattr("app.services.ai._client", MockAsyncClient())
+    await register_user(client, "codeowner", "codeowner@example.com")
+    room = await client.post(
+        "/api/chat/rooms",
+        json={"name": "Code", "member_usernames": []},
+        headers=await prime_csrf(client),
+    )
+    room_id = room.json()["id"]
+
+    reply = await client.post(
+        f"/api/chat/rooms/{room_id}/agent",
+        json={"prompt": "Где главный риск?"},
+        headers=await prime_csrf(client),
+    )
+    assert reply.status_code == 201, reply.text
+    context = await client.get(f"/api/chat/rooms/{room_id}/context")
+    assert context.json()["agent_history"][0]["prompt"] == "Где главный риск?"
+    assert "незакрытый тест" in context.json()["agent_history"][0]["content"]
 
 def test_websocket_query_token_is_rejected():
     websocket = type(
@@ -633,21 +811,21 @@ async def test_collab_versions_and_rollback(client: AsyncClient):
 
     update_one = await client.patch(
         f"/api/collab/sessions/{session_id}",
-        json={"title": "Draft v1", "content": "First version"},
+        json={"title": "Draft v1", "content": "First version", "base_revision": 0},
         headers=await prime_csrf(client),
     )
     assert update_one.status_code == 200
 
     update_two = await client.patch(
         f"/api/collab/sessions/{session_id}",
-        json={"title": "Draft v2", "content": "Second version"},
+        json={"title": "Draft v2", "content": "Second version", "base_revision": 1},
         headers=await prime_csrf(client),
     )
     assert update_two.status_code == 200
 
     versions = await client.get(f"/api/collab/sessions/{session_id}/versions")
     assert versions.status_code == 200
-    payload = versions.json()
+    payload = versions.json()["items"]
     assert len(payload) >= 3
 
     target_version_id = payload[-1]["id"]
@@ -670,13 +848,13 @@ async def test_collab_ai_prompt_streams_and_persists(client: AsyncClient, monkey
             200,
             [
                 'data: {"choices":[{"delta":{"content":"Hello"}}]}',
-                'data: {"choices":[{"delta":{"content":" world"}}]}',
+                'data: {"choices":[{"delta":{"content":" world"},"finish_reason":"stop"}]}',
                 "data: [DONE]",
             ],
         )
 
     MockAsyncClient.response_factory = make_response
-    monkeypatch.setattr("app.services.ai.httpx.AsyncClient", MockAsyncClient)
+    monkeypatch.setattr("app.services.ai._client", MockAsyncClient())
 
     await register_user(client, "writer_ai", "writer_ai@example.com")
     session_response = await client.post(
@@ -688,19 +866,19 @@ async def test_collab_ai_prompt_streams_and_persists(client: AsyncClient, monkey
 
     response = await client.post(
         f"/api/collab/sessions/{session_id}/prompt",
-        json={"prompt": "Finish it", "current_content": "Seed"},
+        json={"prompt": "Finish it", "base_revision": 0},
         headers=await prime_csrf(client),
     )
     assert response.status_code == 200
-    assert 'data: {"delta": "Hello"}' in response.text
-    assert 'data: {"delta": " world"}' in response.text
-    assert 'data: {"done": true, "total_chars": 11}' in response.text
+    assert '"type": "delta", "delta": "Hello"' in response.text
+    assert '"type": "delta", "delta": " world"' in response.text
+    assert '"type": "done", "revision": 1, "total_chars": 11' in response.text
     assert MockAsyncClient.last_request["url"] == settings.AI_BASE_URL
     assert MockAsyncClient.last_request["headers"]["Authorization"] == "Bearer test-key"
 
     history = await client.get(f"/api/collab/sessions/{session_id}/history")
     assert history.status_code == 200
-    roles = [item["role"] for item in history.json()]
+    roles = [item["role"] for item in history.json()["items"]]
     assert roles == ["user", "assistant"]
 
     session = await client.get(f"/api/collab/sessions/{session_id}")
@@ -708,6 +886,42 @@ async def test_collab_ai_prompt_streams_and_persists(client: AsyncClient, monkey
     payload = session.json()
     assert payload["content"] == "Hello world"
     assert payload["ai_chars"] == 11
+
+
+async def test_collab_discussion_does_not_replace_document(client: AsyncClient, monkeypatch):
+    monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
+    monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-4.1-mini")
+
+    def make_response(method, url, headers, payload):
+        return MockStreamResponse(
+            200,
+            ['data: {"choices":[{"delta":{"content":"Уточни аудиторию текста."},"finish_reason":"stop"}]}', "data: [DONE]"],
+        )
+
+    MockAsyncClient.response_factory = make_response
+    monkeypatch.setattr("app.services.ai._client", MockAsyncClient())
+    await register_user(client, "idea_writer", "idea_writer@example.com")
+    created = await client.post(
+        "/api/collab/sessions",
+        json={"title": "Idea"},
+        headers=await prime_csrf(client),
+    )
+    session_id = created.json()["id"]
+
+    response = await client.post(
+        f"/api/collab/sessions/{session_id}/prompt",
+        json={"prompt": "Помоги обсудить идею", "base_revision": 0, "mode": "discuss"},
+        headers=await prime_csrf(client),
+    )
+    assert response.status_code == 200
+    assert '"applied": false' in response.text
+
+    session = await client.get(f"/api/collab/sessions/{session_id}")
+    assert session.json()["content"] == ""
+    assert session.json()["revision"] == 0
+    history = await client.get(f"/api/collab/sessions/{session_id}/history")
+    assert [item["role"] for item in history.json()["items"]] == ["user", "assistant"]
 
 
 async def test_collab_ai_prompt_masks_upstream_errors(client: AsyncClient, monkeypatch):
@@ -719,7 +933,7 @@ async def test_collab_ai_prompt_masks_upstream_errors(client: AsyncClient, monke
         return MockStreamResponse(400, [], json_data={"error": {"message": "Invalid model"}}, text="Invalid model")
 
     MockAsyncClient.response_factory = make_response
-    monkeypatch.setattr("app.services.ai.httpx.AsyncClient", MockAsyncClient)
+    monkeypatch.setattr("app.services.ai._client", MockAsyncClient())
 
     await register_user(client, "writer_no_model", "writer_no_model@example.com")
     session_response = await client.post(
@@ -731,7 +945,7 @@ async def test_collab_ai_prompt_masks_upstream_errors(client: AsyncClient, monke
 
     response = await client.post(
         f"/api/collab/sessions/{session_id}/prompt",
-        json={"prompt": "Finish it", "current_content": "Seed"},
+        json={"prompt": "Finish it", "base_revision": 0},
         headers=await prime_csrf(client),
     )
     assert response.status_code == 200
@@ -743,15 +957,16 @@ async def test_collab_prompt_rate_limit(client: AsyncClient, monkeypatch):
     monkeypatch.setattr(settings, "AI_PROVIDER", "zveno")
     monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
     monkeypatch.setattr(settings, "AI_MODEL", "openai/gpt-4.1-mini")
+    monkeypatch.setattr(settings, "AI_DAILY_REQUEST_LIMIT_PER_USER", 2)
 
     def make_response(method, url, headers, payload):
         return MockStreamResponse(
             200,
-            ['data: {"choices":[{"delta":{"content":"ok"}}]}', "data: [DONE]"],
+            ['data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}', "data: [DONE]"],
         )
 
     MockAsyncClient.response_factory = make_response
-    monkeypatch.setattr("app.services.ai.httpx.AsyncClient", MockAsyncClient)
+    monkeypatch.setattr("app.services.ai._client", MockAsyncClient())
 
     await register_user(client, "writer_rate", "writer_rate@example.com")
     session_response = await client.post(
@@ -761,17 +976,19 @@ async def test_collab_prompt_rate_limit(client: AsyncClient, monkeypatch):
     )
     session_id = session_response.json()["id"]
 
-    for _ in range(6):
+    revision = 0
+    for _ in range(2):
         response = await client.post(
             f"/api/collab/sessions/{session_id}/prompt",
-            json={"prompt": "Finish it", "current_content": "Seed"},
+            json={"prompt": "Finish it", "base_revision": revision},
             headers=await prime_csrf(client),
         )
         assert response.status_code == 200
+        revision += 1
 
     blocked = await client.post(
         f"/api/collab/sessions/{session_id}/prompt",
-        json={"prompt": "Finish it", "current_content": "Seed"},
+        json={"prompt": "Finish it", "base_revision": revision},
         headers=await prime_csrf(client),
     )
     assert blocked.status_code == 429
@@ -798,6 +1015,11 @@ def test_production_cors_is_explicit_only():
         COOKIE_SECURE=True,
         FRONTEND_URL="https://saturn.example",
         FRONTEND_EXTRA_ORIGINS="https://admin.saturn.example",
+        S3_ENDPOINT_URL="https://s3.saturn.example",
+        S3_USE_SSL=True,
+        S3_ACCESS_KEY="production-access",
+        S3_SECRET_KEY="production-secret",
+        POSTGRES_PASSWORD="production-database-secret",
     )
     assert prod_settings.cors_origins == [
         "https://saturn.example",
@@ -814,6 +1036,11 @@ def test_trusted_hosts_supports_separate_api_host():
         COOKIE_SECURE=True,
         FRONTEND_URL="https://saturn.example",
         TRUSTED_HOSTS="api.saturn.example",
+        S3_ENDPOINT_URL="https://s3.saturn.example",
+        S3_USE_SSL=True,
+        S3_ACCESS_KEY="production-access",
+        S3_SECRET_KEY="production-secret",
+        POSTGRES_PASSWORD="production-database-secret",
     )
     assert "api.saturn.example" in prod_settings.allowed_hosts
     assert "saturn.example" in prod_settings.allowed_hosts
@@ -840,6 +1067,34 @@ def test_production_requires_secure_cookies():
         )
 
 
+def test_production_rejects_insecure_storage_and_default_database_credentials():
+    with pytest.raises(ValueError, match="S3_USE_SSL"):
+        Settings(
+            _env_file=None,
+            APP_ENV="production",
+            SECRET_KEY="x" * 32,
+            COOKIE_SECURE=True,
+            FRONTEND_URL="https://saturn.example",
+            S3_ENDPOINT_URL="https://s3.saturn.example",
+            S3_USE_SSL=False,
+            S3_ACCESS_KEY="production-access",
+            S3_SECRET_KEY="production-secret",
+        )
+    with pytest.raises(ValueError, match="database credentials"):
+        Settings(
+            _env_file=None,
+            APP_ENV="production",
+            SECRET_KEY="x" * 32,
+            COOKIE_SECURE=True,
+            FRONTEND_URL="https://saturn.example",
+            S3_ENDPOINT_URL="https://s3.saturn.example",
+            S3_USE_SSL=True,
+            S3_ACCESS_KEY="production-access",
+            S3_SECRET_KEY="production-secret",
+            POSTGRES_PASSWORD="saturnpass_change_me",
+        )
+
+
 def test_nginx_security_headers_are_configured():
     repo_root = Path(__file__).resolve().parent.parent
     config = (repo_root / "nginx" / "nginx.conf").read_text(encoding="utf-8")
@@ -849,7 +1104,9 @@ def test_nginx_security_headers_are_configured():
     assert "Strict-Transport-Security" in config
     assert "client_max_body_size 12m" in config
     assert "listen 80 default_server" in config
-    assert "connect-src 'self' ws://localhost ws://127.0.0.1" in config
+    assert "connect-src 'self'" in config
+    assert "unsafe-inline" not in config
+    assert "fonts.googleapis.com" not in config
 
 
 def test_websocket_origin_validation_rejects_untrusted_origin():
@@ -870,55 +1127,6 @@ def test_websocket_origin_validation_rejects_untrusted_origin():
         require_valid_websocket_origin(websocket)
 
 
-async def test_save_limited_upload_accepts_valid_small_image(tmp_path: Path):
-    destination = tmp_path / "image.png"
-    upload = UploadFile(
-        file=io.BytesIO(b"\x89PNG\r\n\x1a\nok"),
-        filename="image.png",
-        headers=Headers({"content-type": "image/png"}),
-    )
-
-    await save_limited_upload(
-        upload,
-        destination=destination,
-        max_bytes=64,
-        allowed_types={"image/png": ".png"},
-        looks_like_declared_type=lambda payload, content_type: payload.startswith(b"\x89PNG\r\n\x1a\n"),
-        invalid_type_detail="bad type",
-        empty_detail="empty",
-        too_large_detail="too large",
-        invalid_format_detail="bad format",
-    )
-
-    assert destination.read_bytes() == b"\x89PNG\r\n\x1a\nok"
-
-
-async def test_save_limited_upload_rejects_oversized_file(tmp_path: Path):
-    destination = tmp_path / "image.png"
-    upload = UploadFile(
-        file=io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"x" * 32),
-        filename="image.png",
-        headers=Headers({"content-type": "image/png"}),
-    )
-
-    with pytest.raises(HTTPException) as exc:
-        await save_limited_upload(
-            upload,
-            destination=destination,
-            max_bytes=8,
-            allowed_types={"image/png": ".png"},
-            looks_like_declared_type=lambda payload, content_type: payload.startswith(b"\x89PNG\r\n\x1a\n"),
-            invalid_type_detail="bad type",
-            empty_detail="empty",
-            too_large_detail="too large",
-            invalid_format_detail="bad format",
-        )
-
-    assert exc.value.status_code == 400
-    assert exc.value.detail == "too large"
-    assert not destination.exists()
-
-
 async def test_avatar_update_rejects_non_avatar_media_url(client: AsyncClient):
     await register_user(client, "avatar_guard", "avatar-guard@example.com")
     response = await client.patch(
@@ -926,7 +1134,8 @@ async def test_avatar_update_rejects_non_avatar_media_url(client: AsyncClient):
         json={"avatar_url": "/api/media/posts/999-owned-by-someone-else.jpg"},
         headers=await prime_csrf(client),
     )
-    assert response.status_code == 400
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
 
 
 async def test_avatar_upload_only_deletes_owned_old_avatar(test_app, tmp_path: Path, monkeypatch):
@@ -939,20 +1148,14 @@ async def test_avatar_upload_only_deletes_owned_old_avatar(test_app, tmp_path: P
     async with AsyncClient(transport=ASGITransport(app=test_app), base_url=TEST_ORIGIN) as client:
         response = await register_user(client, "avatar_upload_guard", "avatar-upload-guard@example.com")
         user_id = response.json()["user"]["id"]
-        async with test_app.state.session_local() as session:
-            result = await session.execute(select(User).where(User.id == user_id))
-            user = result.scalar_one()
-            user.avatar_url = "/api/media/posts/999-unrelated.jpg"
-            session.add(user)
-            await session.commit()
-
         upload = await client.post(
             "/api/auth/me/avatar",
-            files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\nsmall", "image/png")},
+            files={"file": ("avatar.png", valid_png(), "image/png")},
             headers=await prime_csrf(client),
         )
         assert upload.status_code == 200
-        assert upload.json()["avatar_url"].startswith(f"/api/media/avatars/{user_id}-")
+        assert upload.json()["media_id"]
+        assert upload.json()["url"].startswith("/api/media/")
         assert unrelated_post_image.exists()
 
 
@@ -985,20 +1188,21 @@ async def test_notifications_read_all_marks_current_user_notifications(test_app)
             )
             await session.commit()
 
-        mark_all = await client.post("/api/notifications/read-all", headers=await prime_csrf(client))
+        mark_all = await client.put("/api/notifications/read-all", headers=await prime_csrf(client))
         assert mark_all.status_code == 204
 
         notifications = await client.get("/api/notifications/")
         assert notifications.status_code == 200
-        assert all(item["is_read"] for item in notifications.json())
+        assert all(item["is_read"] for item in notifications.json()["items"])
 
 
 def test_editor_stream_parser_buffers_split_sse_lines():
     repo_root = Path(__file__).resolve().parent.parent
-    source = (repo_root / "frontend" / "pages" / "editor.html").read_text(encoding="utf-8")
-    assert "let pendingLine = \"\";" in source
-    assert "pendingLine = lines.pop() || \"\";" in source
-    assert "await handleStreamLine(pendingLine);" in source
+    source = (repo_root / "frontend" / "static" / "js" / "pages" / "pages-editor.js").read_text(encoding="utf-8")
+    assert 'let buffer = "";' in source
+    assert 'const events = buffer.split("\\n\\n");' in source
+    assert "JSON.parse(dataLine.slice(5).trim())" in source
+    assert "await emitSse(rawEvent, onEvent)" in source
 
 
 def test_frontend_sanitizes_notification_links_and_media_sources():

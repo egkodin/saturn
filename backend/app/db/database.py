@@ -36,9 +36,10 @@ def get_engine() -> AsyncEngine:
         _engine = create_async_engine(
             _build_url(),
             echo=settings.DEBUG,
+            hide_parameters=True,
             pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=10,
+            pool_size=settings.DB_POOL_SIZE,
+            max_overflow=settings.DB_MAX_OVERFLOW,
         )
     return _engine
 
@@ -82,14 +83,18 @@ async def check_database_connection():
             await asyncio.sleep(4)
 
 
-async def apply_configured_admins() -> None:
-    if not settings.admin_usernames:
-        return
-    engine = get_engine()
-    async with engine.begin() as conn:
-        for username in settings.admin_usernames:
-            await conn.execute(
-                text("UPDATE users SET is_admin = true WHERE username = :username"),
-                {"username": username},
-            )
-    logger.info("Configured admin usernames applied")
+async def database_is_ready() -> bool:
+    try:
+        async with get_engine().connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+
+
+async def close_database() -> None:
+    global _engine, _SessionLocal
+    if _engine is not None:
+        await _engine.dispose()
+    _engine = None
+    _SessionLocal = None

@@ -2,41 +2,26 @@ const SATURN_LOGIN_URL = "/login?v=20260510-admin";
 
 const API = (() => {
   const BASE = "/api";
-  const LEGACY_ACCESS_TOKEN_KEY = "saturn_token";
-  const LEGACY_REFRESH_TOKEN_KEY = "saturn_refresh";
-  const USER_CACHE_KEY = "saturn_user";
   const CSRF_COOKIE_NAME = "saturn_csrf";
   const CSRF_HEADER_NAME = "X-CSRF-Token";
   let csrfRequestInFlight = null;
+  let refreshPromise = null;
+  let currentUser = null;
 
   function clearLegacyTokens() {
-    localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
-    localStorage.removeItem(LEGACY_REFRESH_TOKEN_KEY);
+    localStorage.removeItem("saturn_token");
+    localStorage.removeItem("saturn_refresh");
   }
 
-  function getToken() { return null; }
-  function getRefreshToken() { return null; }
-  function setTokens() { clearLegacyTokens(); }
   function getUser() {
-    const user = localStorage.getItem(USER_CACHE_KEY);
-    if (!user) return null;
-    try {
-      return JSON.parse(user);
-    } catch {
-      localStorage.removeItem(USER_CACHE_KEY);
-      return null;
-    }
+    return currentUser;
   }
   function setUser(user) {
-    if (!user) {
-      localStorage.removeItem(USER_CACHE_KEY);
-      return;
-    }
-    localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+    currentUser = user || null;
   }
   function clearSession() {
     clearLegacyTokens();
-    localStorage.removeItem(USER_CACHE_KEY);
+    currentUser = null;
   }
 
   function getCookie(name) {
@@ -74,23 +59,38 @@ const API = (() => {
     try {
       return JSON.parse(text);
     } catch {
-      return { detail: text };
+      return { error: { code: "invalid_response", message: text, fields: [] } };
     }
   }
 
+  function normalizeError(payload, status) {
+    const error = payload?.error || {};
+    return {
+      ...payload,
+      status,
+      code: error.code || "request_failed",
+      fields: error.fields || [],
+      detail: error.message || payload?.detail || "Request failed",
+    };
+  }
+
   async function refreshTokens() {
-    await ensureCsrfCookie();
-    const res = await fetch(BASE + "/auth/refresh", {
-      method: "POST",
-      headers: {
-        [CSRF_HEADER_NAME]: getCookie(CSRF_COOKIE_NAME) || "",
-      },
-      credentials: "same-origin",
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      await ensureCsrfCookie();
+      const res = await fetch(BASE + "/auth/refresh", {
+        method: "POST",
+        headers: { [CSRF_HEADER_NAME]: getCookie(CSRF_COOKIE_NAME) || "" },
+        credentials: "same-origin",
+      });
+      if (!res.ok) return null;
+      const payload = await parseResponse(res);
+      clearLegacyTokens();
+      return payload;
+    })().finally(() => {
+      refreshPromise = null;
     });
-    if (!res.ok) return null;
-    const payload = await parseResponse(res);
-    clearLegacyTokens();
-    return payload;
+    return refreshPromise;
   }
 
   function buildHeaders(opts = {}) {
@@ -105,7 +105,7 @@ const API = (() => {
     return headers;
   }
 
-  async function request(path, opts = {}, retry = true, redirectOnAuthFail = true) {
+  async function fetchWithRefresh(path, opts = {}, retry = true, redirectOnAuthFail = true) {
     if (isUnsafeMethod(methodFor(opts))) await ensureCsrfCookie();
     const headers = buildHeaders(opts);
     const res = await fetch(BASE + path, {
@@ -116,7 +116,7 @@ const API = (() => {
 
     if (res.status === 401 && retry) {
       const refreshed = await refreshTokens();
-      if (refreshed) return request(path, opts, false, redirectOnAuthFail);
+      if (refreshed) return fetchWithRefresh(path, opts, false, redirectOnAuthFail);
       clearSession();
       if (redirectOnAuthFail) {
         window.location.href = SATURN_LOGIN_URL;
@@ -124,29 +124,15 @@ const API = (() => {
       }
     }
 
-    const payload = await parseResponse(res);
-    if (!res.ok) throw payload || { detail: "Request failed" };
-    return payload;
+    return res;
   }
 
-  async function authenticatedFetch(path, opts = {}, retry = true, redirectOnAuthFail = true) {
-    if (isUnsafeMethod(methodFor(opts))) await ensureCsrfCookie();
-    const headers = buildHeaders(opts);
-    const res = await fetch(BASE + path, {
-      ...opts,
-      headers,
-      credentials: "same-origin",
-    });
-    if (res.status === 401 && retry) {
-      const refreshed = await refreshTokens();
-      if (refreshed) return authenticatedFetch(path, opts, false, redirectOnAuthFail);
-      clearSession();
-      if (redirectOnAuthFail) {
-        window.location.href = SATURN_LOGIN_URL;
-        return null;
-      }
-    }
-    return res;
+  async function request(path, opts = {}, retry = true, redirectOnAuthFail = true) {
+    const res = await fetchWithRefresh(path, opts, retry, redirectOnAuthFail);
+    if (!res) return null;
+    const payload = await parseResponse(res);
+    if (!res.ok) throw normalizeError(payload, res.status);
+    return payload;
   }
 
   return {
@@ -185,7 +171,11 @@ const API = (() => {
     async bootstrapSession() {
       try {
         const session = await this.session();
-        return session?.authenticated ? session.user : null;
+        if (session?.authenticated) return session.user;
+        const refreshed = await refreshTokens();
+        if (!refreshed?.user) return null;
+        setUser(refreshed.user);
+        return refreshed.user;
       } catch {
         clearSession();
         return null;
@@ -196,17 +186,30 @@ const API = (() => {
       setUser(me);
       return me;
     },
+    async deleteAccount(password) {
+      await request("/auth/me/deletion", {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      });
+      clearSession();
+    },
     async uploadAvatar(file) {
       const body = new FormData();
       body.append("file", file);
-      const me = await request("/auth/me/avatar", { method: "POST", body });
-      setUser(me);
-      return me;
+      const media = await request("/auth/me/avatar", { method: "POST", body });
+      await this.me();
+      return media;
     },
     async getProfile(username) { return request(`/auth/users/${encodeURIComponent(String(username))}`); },
-    async getUserPosts(username) { return request(`/auth/users/${encodeURIComponent(String(username))}/posts`); },
+    async getUserPosts(username, cursor = null, limit = 50) {
+      const suffix = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+      return request(`/auth/users/${encodeURIComponent(String(username))}/posts?limit=${limit}${suffix}`);
+    },
 
-    async getFeed(skip = 0, limit = 20) { return request(`/posts/?skip=${skip}&limit=${limit}`); },
+    async getFeed(cursor = null, limit = 50) {
+      const suffix = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+      return request(`/posts/?limit=${limit}${suffix}`);
+    },
     async createPost(data) { return request("/posts/", { method: "POST", body: JSON.stringify(data) }); },
     async uploadPostImage(file) {
       const body = new FormData();
@@ -216,13 +219,20 @@ const API = (() => {
     async getPost(id) { return request(`/posts/${id}`); },
     async updatePost(id, data) { return request(`/posts/${id}`, { method: "PATCH", body: JSON.stringify(data) }); },
     async deletePost(id) { return request(`/posts/${id}`, { method: "DELETE" }); },
-    async toggleLike(id) { return request(`/posts/${id}/like`, { method: "POST" }); },
+    async setLike(id, liked) {
+      return request(`/posts/${id}/like`, { method: liked ? "PUT" : "DELETE" });
+    },
     async addComment(postId, content) {
       return request(`/posts/${postId}/comments`, { method: "POST", body: JSON.stringify({ content }) });
     },
-    async getComments(postId) { return request(`/posts/${postId}/comments`); },
+    async getComments(postId, cursor = null, limit = 50) {
+      const suffix = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+      return request(`/posts/${postId}/comments?limit=${limit}${suffix}`);
+    },
 
-    async getRooms() { return request("/chat/rooms"); },
+    async getRooms(cursor = null) {
+      return request(`/chat/rooms${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+    },
     async createRoom(data) { return request("/chat/rooms", { method: "POST", body: JSON.stringify(data) }); },
     async updateRoom(roomId, data) {
       return request(`/chat/rooms/${roomId}`, { method: "PATCH", body: JSON.stringify(data) });
@@ -234,7 +244,12 @@ const API = (() => {
       });
     },
     async leaveRoom(roomId) { return request(`/chat/rooms/${roomId}/leave`, { method: "DELETE" }); },
-    async getMessages(roomId, skip = 0) { return request(`/chat/rooms/${roomId}/messages?skip=${skip}&limit=50`); },
+    async getMessages(roomId, cursor = null, signal = undefined) {
+      return request(
+        `/chat/rooms/${roomId}/messages?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        { signal },
+      );
+    },
     async uploadChatImage(roomId, file) {
       const body = new FormData();
       body.append("file", file);
@@ -245,8 +260,31 @@ const API = (() => {
         method: "DELETE",
       });
     },
+    async getRoomContext(roomId) { return request(`/chat/rooms/${roomId}/context`); },
+    async summarizeRoom(roomId) { return request(`/chat/rooms/${roomId}/summary`, { method: "POST" }); },
+    async suggestRoomTasks(roomId) {
+      return request(`/chat/rooms/${roomId}/task-suggestions`, { method: "POST" });
+    },
+    async createRoomTasks(roomId, tasks) {
+      return request(`/chat/rooms/${roomId}/tasks`, {
+        method: "POST",
+        body: JSON.stringify({ tasks }),
+      });
+    },
+    async updateRoomTask(roomId, taskId, status) {
+      return request(`/chat/rooms/${roomId}/tasks/${taskId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+    },
+    async askCodeColleague(roomId, prompt) {
+      return request(`/chat/rooms/${roomId}/agent`, {
+        method: "POST",
+        body: JSON.stringify({ prompt }),
+      });
+    },
 
-    async getSessions() { return request("/collab/sessions"); },
+    async getSessions(cursor = null) { return request(`/collab/sessions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
     async createSession(title) {
       return request("/collab/sessions", { method: "POST", body: JSON.stringify({ title }) });
     },
@@ -255,41 +293,44 @@ const API = (() => {
       return request(`/collab/sessions/${id}`, { method: "PATCH", body: JSON.stringify(data) });
     },
     async deleteSession(id) { return request(`/collab/sessions/${id}`, { method: "DELETE" }); },
-    async getSessionHistory(id) { return request(`/collab/sessions/${id}/history`); },
-    async getSessionVersions(id) { return request(`/collab/sessions/${id}/versions`); },
+    async getSessionHistory(id, cursor = null) { return request(`/collab/sessions/${id}/history${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
+    async getSessionVersions(id, cursor = null) { return request(`/collab/sessions/${id}/versions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
     async rollbackSession(id, versionId) {
       return request(`/collab/sessions/${id}/rollback/${versionId}`, { method: "POST" });
     },
-    async promptAI(sessionId, prompt, currentContent) {
-      return authenticatedFetch(`/collab/sessions/${sessionId}/prompt`, {
+    async promptAI(sessionId, prompt, baseRevision, mode = "rewrite") {
+      return fetchWithRefresh(`/collab/sessions/${sessionId}/prompt`, {
         method: "POST",
-        body: JSON.stringify({ prompt, current_content: currentContent }),
+        body: JSON.stringify({ prompt, base_revision: baseRevision, mode }),
       });
     },
 
-    async search(query, limit = 5) {
-      return request(`/search/?q=${encodeURIComponent(query)}&limit=${limit}`);
+    async search(query, limit = 5, signal = undefined) {
+      return request(`/search/?q=${encodeURIComponent(query)}&limit=${limit}`, { signal });
     },
-    async getNotifications(unreadOnly = false) {
-      return request(`/notifications/?unread_only=${String(unreadOnly)}`);
+    async getNotifications(unreadOnly = false, cursor = null) {
+      return request(`/notifications/?unread_only=${String(unreadOnly)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
     },
     async markNotificationRead(id) {
-      return request(`/notifications/${id}/read`, { method: "POST" });
+      return request(`/notifications/${id}/read`, { method: "PUT" });
     },
     async markAllNotificationsRead() {
-      return request("/notifications/read-all", { method: "POST" });
+      return request("/notifications/read-all", { method: "PUT" });
     },
     async getAdminDashboard() {
       return request("/admin/dashboard");
     },
-    async searchAdminUsers(query = "", limit = 20) {
-      return request(`/admin/users?q=${encodeURIComponent(query)}&limit=${limit}`);
+    async searchAdminUsers(query = "", limit = 20, signal = undefined) {
+      return request(`/admin/users?q=${encodeURIComponent(query)}&limit=${limit}`, { signal });
+    },
+    async getAdminActions(cursor = null, limit = 50) {
+      return request(`/admin/actions?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
     },
     async adminDeletePost(postId, reason) {
-      return request(`/admin/posts/${postId}`, { method: "DELETE", body: JSON.stringify({ reason }) });
+      return request(`/admin/posts/${postId}/hide`, { method: "POST", body: JSON.stringify({ reason }) });
     },
     async adminDeleteComment(commentId, reason) {
-      return request(`/admin/comments/${commentId}`, { method: "DELETE", body: JSON.stringify({ reason }) });
+      return request(`/admin/comments/${commentId}/hide`, { method: "POST", body: JSON.stringify({ reason }) });
     },
     async adminResetProfile(userId, reason, options = {}) {
       return request(`/admin/users/${userId}/reset-profile`, {
@@ -305,9 +346,6 @@ const API = (() => {
       return request(`/admin/users/${userId}/ban`, { method: "POST", body: JSON.stringify({ reason }) });
     },
 
-    getToken,
-    getRefreshToken,
-    setTokens,
     getUser,
     setUser,
     clearSession,
@@ -315,9 +353,26 @@ const API = (() => {
   };
 })();
 
+function trapDialogFocus(root, event) {
+  const focusable = [...root.querySelectorAll(
+    'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+  )].filter((element) => !element.hidden);
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 const ReasonPrompt = (() => {
   let mounted = false;
   let resolver = null;
+  let previousFocus = null;
 
   function ensureMounted() {
     if (mounted) return;
@@ -330,7 +385,7 @@ const ReasonPrompt = (() => {
         <div class="confirm-title" id="reason-title"></div>
         <div class="confirm-text" id="reason-text"></div>
         <textarea id="reason-input" rows="4" maxlength="500" placeholder="Укажи причину для пользователя и журнала модерации"></textarea>
-        <div class="form-error" id="reason-error" style="display:none"></div>
+        <div class="form-error" id="reason-error" hidden></div>
         <div class="confirm-actions">
           <button type="button" class="btn-sm" id="reason-cancel-btn">Отмена</button>
           <button type="button" class="btn-danger-sm" id="reason-accept-btn">Выполнить</button>
@@ -343,6 +398,7 @@ const ReasonPrompt = (() => {
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && root.classList.contains("show")) close(null);
+      if (event.key === "Tab" && root.classList.contains("show")) trapDialogFocus(root, event);
     });
     root.querySelector("#reason-cancel-btn").addEventListener("click", () => close(null));
     root.querySelector("#reason-accept-btn").addEventListener("click", () => {
@@ -351,7 +407,7 @@ const ReasonPrompt = (() => {
       const error = root.querySelector("#reason-error");
       if (reason.length < 5) {
         error.textContent = "Причина обязательна, минимум 5 символов.";
-        error.style.display = "block";
+        error.hidden = false;
         input.focus();
         return;
       }
@@ -363,6 +419,8 @@ const ReasonPrompt = (() => {
     const root = document.getElementById("reason-overlay");
     if (!root) return;
     root.classList.remove("show");
+    previousFocus?.focus();
+    previousFocus = null;
     const done = resolver;
     resolver = null;
     if (done) done(result);
@@ -379,7 +437,8 @@ const ReasonPrompt = (() => {
     root.querySelector("#reason-text").textContent = text;
     root.querySelector("#reason-accept-btn").textContent = confirmLabel;
     root.querySelector("#reason-input").value = "";
-    root.querySelector("#reason-error").style.display = "none";
+    root.querySelector("#reason-error").hidden = true;
+    previousFocus = document.activeElement;
     root.classList.add("show");
     setTimeout(() => root.querySelector("#reason-input").focus(), 0);
     return new Promise((resolve) => {
@@ -393,6 +452,7 @@ const ReasonPrompt = (() => {
 const Confirm = (() => {
   let mounted = false;
   let resolver = null;
+  let previousFocus = null;
 
   function ensureMounted() {
     if (mounted) return;
@@ -417,6 +477,7 @@ const Confirm = (() => {
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && root.classList.contains("show")) close(false);
+      if (event.key === "Tab" && root.classList.contains("show")) trapDialogFocus(root, event);
     });
     root.querySelector("#confirm-cancel-btn").addEventListener("click", () => close(false));
     root.querySelector("#confirm-accept-btn").addEventListener("click", () => close(true));
@@ -426,6 +487,8 @@ const Confirm = (() => {
     const root = document.getElementById("confirm-overlay");
     if (!root) return;
     root.classList.remove("show");
+    previousFocus?.focus();
+    previousFocus = null;
     const done = resolver;
     resolver = null;
     if (done) done(result);
@@ -443,7 +506,9 @@ const Confirm = (() => {
     root.querySelector("#confirm-text").textContent = text;
     root.querySelector("#confirm-cancel-btn").textContent = cancelLabel;
     root.querySelector("#confirm-accept-btn").textContent = confirmLabel;
+    previousFocus = document.activeElement;
     root.classList.add("show");
+    requestAnimationFrame(() => root.querySelector("#confirm-cancel-btn").focus());
     return new Promise((resolve) => {
       resolver = resolve;
     });
@@ -456,6 +521,8 @@ function toast(msg, type = "info") {
   const el = document.createElement("div");
   el.className = `toast toast-${type}`;
   el.textContent = msg;
+  el.setAttribute("role", type === "error" ? "alert" : "status");
+  el.setAttribute("aria-live", type === "error" ? "assertive" : "polite");
   document.body.appendChild(el);
   requestAnimationFrame(() => el.classList.add("show"));
   setTimeout(() => {
@@ -484,12 +551,12 @@ function refreshRelativeTimestamps(root = document) {
 
 function accountBadge(type) {
   const map = {
-    human: { label: "ЧЕЛОВЕК", color: "#c8a84b" },
-    ai: { label: "ИИ", color: "#2dd4bf" },
-    dao: { label: "DAO", color: "#a78bfa" },
+    human: { label: "ЧЕЛОВЕК", className: "badge-human" },
+    ai: { label: "ИИ", className: "badge-ai" },
+    dao: { label: "DAO", className: "badge-dao" },
   };
   const badge = map[type] || map.human;
-  return `<span class="badge" style="--bc:${badge.color}">${badge.label}</span>`;
+  return `<span class="badge ${badge.className}">${badge.label}</span>`;
 }
 
 function contributionBadge(post, options = {}) {
@@ -585,7 +652,7 @@ function safeImageSrc(value, options = {}) {
   if (options.allowBlob && trimmed.startsWith("blob:")) return trimmed;
   const path = safeInternalPath(trimmed);
   if (!path) return "";
-  if (path.startsWith("/api/media/") || path.startsWith("/api/chat/rooms/")) return path;
+  if (path.startsWith("/api/media/")) return path;
   return "";
 }
 
@@ -627,9 +694,10 @@ async function renderNotifications() {
   if (!body || !badge || !API.isLoggedIn()) return;
 
   try {
-    const notifications = await API.getNotifications(true);
+    const page = await API.getNotifications(true);
+    const notifications = page.items;
     badge.textContent = notifications.length ? String(notifications.length) : "";
-    badge.style.display = notifications.length ? "inline-flex" : "none";
+    badge.hidden = notifications.length === 0;
     if (!notifications.length) {
       body.innerHTML = '<div class="panel-empty">Пока ничего нового</div>';
       return;
@@ -685,7 +753,7 @@ function initNav(activePage) {
               <path d="M13.4 2.5 5.7 13.2h5.1l-1.4 8.3 8.9-12.2h-5.4l.5-6.8Z"></path>
             </svg>
           </span>
-          <span class="notif-badge" id="notifications-badge" style="display:none"></span>
+          <span class="notif-badge" id="notifications-badge" hidden></span>
         </button>
         <a href="/profile?u=${encodeURIComponent(user.username)}" class="nav-user-link">${accountBadge(user.account_type)}<span>@${escHtml(user.username)}</span></a>
       ` : `

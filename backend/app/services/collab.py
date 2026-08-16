@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from difflib import SequenceMatcher
 from typing import Optional
 
 from sqlalchemy import delete, select
@@ -10,12 +9,17 @@ from app.models.collab import CollabDocumentVersion, CollabSession
 
 
 def estimate_inserted_chars(previous: str, current: str) -> int:
-    inserted = 0
-    matcher = SequenceMatcher(a=previous or "", b=current or "")
-    for opcode, _a0, _a1, b0, b1 in matcher.get_opcodes():
-        if opcode in {"insert", "replace"}:
-            inserted += max(0, b1 - b0)
-    return inserted
+    previous = previous or ""
+    current = current or ""
+    prefix = 0
+    max_prefix = min(len(previous), len(current))
+    while prefix < max_prefix and previous[prefix] == current[prefix]:
+        prefix += 1
+    suffix = 0
+    max_suffix = min(len(previous) - prefix, len(current) - prefix)
+    while suffix < max_suffix and previous[-(suffix + 1)] == current[-(suffix + 1)]:
+        suffix += 1
+    return max(len(current) - prefix - suffix, 0)
 
 
 def summarize_version(source: str, title: Optional[str], content: str) -> str:
@@ -34,21 +38,24 @@ async def save_session_version(
     title: Optional[str],
     content: str,
 ) -> None:
-    db.add(
-        CollabDocumentVersion(
-            session_id=session.id,
-            title=title,
-            content=content,
-            source=source,
-            summary=summarize_version(source, title, content),
-        )
+    version = CollabDocumentVersion(
+        session_id=session.id,
+        title=title,
+        content=content,
+        source=source,
+        summary=summarize_version(source, title, content),
     )
+    db.add(version)
+    await db.flush()
     stale_version_ids = list(
         (
             await db.execute(
                 select(CollabDocumentVersion.id)
                 .where(CollabDocumentVersion.session_id == session.id)
-                .order_by(CollabDocumentVersion.created_at.desc())
+                .order_by(
+                    CollabDocumentVersion.created_at.desc(),
+                    CollabDocumentVersion.id.desc(),
+                )
                 .offset(25)
             )
         )

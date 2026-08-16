@@ -1,0 +1,11 @@
+{
+    "schema_version": 2,
+    "commit": "e38a746179c2f8aad3353328dab7e589914ad887",
+    "indexed_at": "2026-08-16T16:40:43Z",
+    "project": "Users-xolt-Documents-saturn",
+    "nodes": 55,
+    "edges": 45,
+    "original_size": 1769472,
+    "compressed_size": 52612,
+    "compression_level": 3
+}

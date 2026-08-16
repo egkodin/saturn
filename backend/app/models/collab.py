@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.config import settings
@@ -9,10 +9,15 @@ from app.db.database import Base
 
 class CollabSession(Base):
     __tablename__ = "collab_sessions"
+    __table_args__ = (
+        CheckConstraint("revision >= 0", name="ck_collab_sessions_revision_nonnegative"),
+        CheckConstraint("length(content) <= 20000", name="ck_collab_sessions_content_length"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     title: Mapped[Optional[str]] = mapped_column(String(300), default="Untitled")
     content: Mapped[str] = mapped_column(Text, default="")
+    revision: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
     ai_model: Mapped[str] = mapped_column(String(100), default=settings.AI_MODEL)
     human_chars: Mapped[int] = mapped_column(Integer, default=0)
@@ -49,6 +54,9 @@ class CollabSession(Base):
 
 class CollabSessionParticipant(Base):
     __tablename__ = "collab_participants"
+    __table_args__ = (
+        UniqueConstraint("session_id", "user_id", name="uq_collab_participants_session_user"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     session_id: Mapped[int] = mapped_column(
@@ -67,6 +75,9 @@ class CollabSessionParticipant(Base):
 
 class CollabMessage(Base):
     __tablename__ = "collab_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'assistant', 'system')", name="ck_collab_messages_role"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     session_id: Mapped[int] = mapped_column(
@@ -85,6 +96,12 @@ class CollabMessage(Base):
 
 class CollabDocumentVersion(Base):
     __tablename__ = "collab_document_versions"
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('manual', 'autosave', 'ai', 'rollback')",
+            name="ck_collab_versions_source",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     session_id: Mapped[int] = mapped_column(

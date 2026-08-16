@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-from pathlib import Path
+from datetime import datetime, timezone
 from typing import Optional, Union
 from uuid import uuid4
 
-from fastapi import APIRouter, Cookie, Depends, File, HTTPException, Query, Request, Response, UploadFile
-from sqlalchemy import func, select
+from fastapi import APIRouter, Cookie, Depends, File, HTTPException, Path, Query, Request, Response, UploadFile
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
+from app.core.pagination import decode_cursor, encode_cursor
 from app.core.logging import get_logger
 from app.core.security import (
     apply_auth_cookies,
@@ -29,10 +30,16 @@ from app.core.security import (
 )
 from app.db.database import get_db
 from app.models.post import Post
+from app.models.media import MediaObject
+from app.models.message import ChatRoom, ChatRoomMember
+from app.models.notification import Notification
+from app.models.post import PostLike
+from app.models.collab import CollabSession, CollabSessionParticipant
 from app.models.user import User
 from app.schemas.auth import (
     AuthSessionResponse,
     CurrentUserPublic,
+    PasswordConfirmation,
     SessionStatusResponse,
     UserLogin,
     UserProfile,
@@ -41,30 +48,15 @@ from app.schemas.auth import (
     UserUpdate,
 )
 from app.schemas.post import PostOut
+from app.schemas.common import Page
+from app.services.media import create_media_from_upload, mark_media_delete_pending
 from app.services.rate_limit import apply_rate_limit_headers, enforce_rate_limit, get_client_ip
+from app.services.realtime import RealtimeUnavailable
 from app.services.security_state import SecurityStateUnavailable
-from app.services.uploads import save_limited_upload
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = get_logger("app.security")
-ALLOWED_AVATAR_TYPES = {
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-}
-
-
-def _looks_like_declared_image(payload: bytes, content_type: str) -> bool:
-    if content_type == "image/jpeg":
-        return payload.startswith(b"\xff\xd8\xff")
-    if content_type == "image/png":
-        return payload.startswith(b"\x89PNG\r\n\x1a\n")
-    if content_type == "image/webp":
-        return len(payload) >= 12 and payload[:4] == b"RIFF" and payload[8:12] == b"WEBP"
-    return False
-
-
 async def _count_posts(db: AsyncSession, user_id: int) -> int:
     return int(
         (
@@ -83,6 +75,7 @@ async def _user_public(db: AsyncSession, user: User, *, is_me: bool = False) -> 
         from_attributes=True,
     )
     payload.posts_count = await _count_posts(db, user.id)
+    payload.avatar_url = f"/api/media/{user.avatar_media_id}" if user.avatar_media_id else None
     if isinstance(payload, UserProfile):
         payload.is_me = is_me
     return payload
@@ -91,6 +84,7 @@ async def _user_public(db: AsyncSession, user: User, *, is_me: bool = False) -> 
 async def _current_user_public(db: AsyncSession, user: User) -> CurrentUserPublic:
     payload = CurrentUserPublic.model_validate(user, from_attributes=True)
     payload.posts_count = await _count_posts(db, user.id)
+    payload.avatar_url = f"/api/media/{user.avatar_media_id}" if user.avatar_media_id else None
     return payload
 
 
@@ -107,7 +101,7 @@ async def _issue_session(response: Response, request: Request, db: AsyncSession,
         )
     except SecurityStateUnavailable as exc:
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-    return AuthSessionResponse(user=await _current_user_public(db, user), token_type="cookie")
+    return AuthSessionResponse(user=await _current_user_public(db, user))
 
 
 async def _revoke_cookie_token_if_present(
@@ -133,33 +127,6 @@ async def _revoke_cookie_token_if_present(
         return
     except SecurityStateUnavailable as exc:
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-
-
-def _avatar_url_belongs_to_user(avatar_url: Optional[str], user_id: int) -> bool:
-    if not avatar_url:
-        return True
-    return avatar_url.startswith(f"/api/media/avatars/{user_id}-")
-
-
-def _validate_owned_avatar_url(avatar_url: Optional[str], user_id: int) -> None:
-    if not avatar_url:
-        return
-    if not avatar_url.startswith("/api/media/avatars/") or not _avatar_url_belongs_to_user(avatar_url, user_id):
-        raise HTTPException(status_code=400, detail="Invalid avatar URL")
-
-
-def _resolve_old_avatar_path(avatar_url: Optional[str], user_id: int) -> Optional[Path]:
-    if not avatar_url or not _avatar_url_belongs_to_user(avatar_url, user_id):
-        return None
-    relative_path = avatar_url.removeprefix("/api/media/avatars/").lstrip("/")
-    if "/" in relative_path or "\\" in relative_path or ".." in relative_path:
-        return None
-    relative_path = f"avatars/{relative_path}"
-    candidate = (settings.media_path / relative_path).resolve()
-    media_root = settings.media_path.resolve()
-    if media_root in candidate.parents or candidate == media_root:
-        return candidate
-    return None
 
 
 @router.get("/csrf")
@@ -210,7 +177,7 @@ async def register(
         select(User).where((User.email == data.email) | (User.username == data.username))
     )
     if existing.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Email or username already registered")
+        raise HTTPException(status_code=409, detail="Email or username already registered")
 
     user = User(
         username=data.username,
@@ -255,10 +222,10 @@ async def login(
     result = await db.execute(select(User).where(User.username == data.username))
     user = result.scalar_one_or_none()
     if not user or not verify_password(data.password, user.hashed_password):
-        logger.warning("Login failure username=%s ip=%s", data.username, client_ip)
+        logger.warning("Login failed")
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if not user.is_active:
-        logger.warning("Login blocked for inactive user username=%s ip=%s", data.username, client_ip)
+        logger.warning("Login blocked for inactive account")
         raise HTTPException(status_code=403, detail="Account deactivated")
     return await _issue_session(response, request, db, user)
 
@@ -296,7 +263,7 @@ async def refresh(
 
     payload = decode_token(refresh_cookie)
     if payload.get("type") != "refresh":
-        raise HTTPException(status_code=400, detail="Invalid token type")
+        raise HTTPException(status_code=401, detail="Invalid token type")
 
     user_id = payload.get("sub")
     if not user_id:
@@ -304,46 +271,33 @@ async def refresh(
 
     refresh_jti = get_token_jti(payload)
     refresh_family_id = get_refresh_family_id(payload)
-    security_state = request.app.state.security_state
-    try:
-        if await security_state.is_refresh_family_revoked(refresh_family_id):
-            logger.warning("Refresh reuse blocked for revoked family=%s", refresh_family_id)
-            raise HTTPException(status_code=401, detail="Refresh token expired")
-        if await security_state.is_refresh_token_revoked(refresh_jti):
-            logger.warning("Refresh reuse detected jti=%s family=%s", refresh_jti, refresh_family_id)
-            await security_state.revoke_refresh_family(refresh_family_id, token_ttl_seconds(payload))
-            raise HTTPException(status_code=401, detail="Refresh token expired")
-        current_family_jti = await security_state.get_refresh_family_current(refresh_family_id)
-        if current_family_jti != refresh_jti:
-            logger.warning("Refresh family mismatch family=%s presented=%s current=%s", refresh_family_id, refresh_jti, current_family_jti)
-            await security_state.revoke_refresh_family(refresh_family_id, token_ttl_seconds(payload))
-            await security_state.revoke_refresh_token(refresh_jti, token_ttl_seconds(payload))
-            raise HTTPException(status_code=401, detail="Refresh token expired")
-        await security_state.revoke_refresh_token(refresh_jti, token_ttl_seconds(payload))
-    except SecurityStateUnavailable as exc:
-        raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-
     result = await db.execute(select(User).where(User.id == int(user_id)))
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=401, detail="Account unavailable")
 
     access_token, _access_claims = create_access_token(user.id)
     next_refresh_token, next_refresh_claims = create_refresh_token(
         user.id,
         family_id=refresh_family_id,
     )
-    csrf_token = issue_csrf_token()
-    apply_auth_cookies(response, access_token, next_refresh_token, csrf_token)
+    security_state = request.app.state.security_state
     try:
-        await security_state.set_refresh_family_current(
+        rotation_result = await security_state.rotate_refresh_family(
             refresh_family_id,
+            refresh_jti,
             get_token_jti(next_refresh_claims),
             token_ttl_seconds(next_refresh_claims),
         )
     except SecurityStateUnavailable as exc:
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
-    return AuthSessionResponse(user=await _current_user_public(db, user), token_type="cookie")
+    if rotation_result != "rotated":
+        logger.warning("Refresh rotation rejected result=%s", rotation_result)
+        raise HTTPException(status_code=401, detail="Refresh token expired")
+
+    csrf_token = issue_csrf_token()
+    apply_auth_cookies(response, access_token, next_refresh_token, csrf_token)
+    return AuthSessionResponse(user=await _current_user_public(db, user))
 
 
 @router.post("/logout", status_code=204)
@@ -353,9 +307,24 @@ async def logout(
     access_cookie: Optional[str] = Cookie(default=None, alias=settings.ACCESS_COOKIE_NAME),
     refresh_cookie: Optional[str] = Cookie(default=None, alias=settings.REFRESH_COOKIE_NAME),
 ):
+    access_jti = None
+    if access_cookie:
+        try:
+            access_payload = decode_token(access_cookie)
+            if access_payload.get("type") == "access":
+                access_jti = get_token_jti(access_payload)
+        except HTTPException:
+            pass
     await _revoke_cookie_token_if_present(request, access_cookie, expected_type="access")
     await _revoke_cookie_token_if_present(request, refresh_cookie, expected_type="refresh")
     clear_auth_cookies(response)
+    if access_jti:
+        try:
+            await request.app.state.realtime.publish(
+                {"type": "control", "action": "logout", "access_jti": access_jti}
+            )
+        except RealtimeUnavailable:
+            logger.warning("Failed to publish logout control event")
 
 
 @router.get("/me", response_model=CurrentUserPublic)
@@ -373,17 +342,16 @@ async def update_me(
         current_user.display_name = data.display_name.strip() or current_user.username
     if data.bio is not None:
         current_user.bio = data.bio.strip() or None
-    if data.avatar_url is not None:
-        avatar_url = data.avatar_url.strip() or None
-        _validate_owned_avatar_url(avatar_url, current_user.id)
-        current_user.avatar_url = avatar_url
+    if "avatar_id" in data.model_fields_set:
+        if data.avatar_id != current_user.avatar_media_id:
+            raise HTTPException(status_code=400, detail="Upload a new avatar through the avatar endpoint")
     db.add(current_user)
     await db.flush()
     await db.refresh(current_user)
     return await _current_user_public(db, current_user)
 
 
-@router.post("/me/avatar", response_model=CurrentUserPublic)
+@router.post("/me/avatar")
 async def upload_my_avatar(
     request: Request,
     response: Response,
@@ -402,56 +370,45 @@ async def upload_my_avatar(
             fail_closed=True,
         ),
     )
-    if file.content_type not in ALLOWED_AVATAR_TYPES:
-        raise HTTPException(status_code=400, detail="Поддерживаются только JPG, PNG и WEBP")
-
-    avatars_dir = settings.media_path / "avatars"
-
-    old_avatar_path = _resolve_old_avatar_path(current_user.avatar_url, current_user.id)
-    extension = ALLOWED_AVATAR_TYPES[file.content_type]
-    filename = f"{current_user.id}-{uuid4().hex}{extension}"
-    destination = avatars_dir / filename
-    await save_limited_upload(
-        file,
-        destination=destination,
+    media = await create_media_from_upload(
+        db,
+        request.app.state.storage,
+        owner=current_user,
+        kind="avatar",
+        file=file,
         max_bytes=settings.MAX_AVATAR_UPLOAD_BYTES,
-        allowed_types=ALLOWED_AVATAR_TYPES,
-        looks_like_declared_type=_looks_like_declared_image,
-        invalid_type_detail="Поддерживаются только JPG, PNG и WEBP",
-        empty_detail="Файл пустой",
-        too_large_detail="Файл слишком большой",
-        invalid_format_detail="Файл не похож на выбранный формат изображения",
     )
-
-    current_user.avatar_url = f"/api/media/avatars/{filename}"
+    if current_user.avatar_media_id:
+        old_result = await db.execute(
+            select(MediaObject).where(MediaObject.id == current_user.avatar_media_id)
+        )
+        mark_media_delete_pending(old_result.scalar_one_or_none())
+    current_user.avatar_media_id = media.id
     db.add(current_user)
-    await db.flush()
-    await db.refresh(current_user)
-
-    if old_avatar_path and old_avatar_path.exists() and old_avatar_path != destination:
-        old_avatar_path.unlink(missing_ok=True)
-
-    return await _current_user_public(db, current_user)
+    await db.commit()
+    return {"media_id": media.id, "url": f"/api/media/{media.id}"}
 
 
 @router.get("/users/{username}", response_model=UserProfile, response_model_exclude_none=True)
 async def get_user_profile(
-    username: str,
+    username: str = Path(..., min_length=3, max_length=50),
     db: AsyncSession = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
 ):
-    result = await db.execute(select(User).where(User.username == username.lower()))
+    result = await db.execute(
+        select(User).where(User.username == username.lower(), User.deleted_at.is_(None))
+    )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return await _user_public(db, user, is_me=bool(current_user and current_user.id == user.id))
 
 
-@router.get("/users/{username}/posts", response_model=list[PostOut])
+@router.get("/users/{username}/posts", response_model=Page[PostOut])
 async def get_user_posts(
-    username: str,
-    skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
+    username: str = Path(..., min_length=3, max_length=50),
+    cursor: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_current_user),
 ):
@@ -462,15 +419,110 @@ async def get_user_posts(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    result = await db.execute(
+    query = (
         select(Post)
         .options(
             selectinload(Post.author),
         )
         .where(Post.author_id == user.id, Post.is_published.is_(True))
-        .order_by(Post.created_at.desc())
-        .offset(skip)
-        .limit(limit)
     )
-    posts = result.scalars().all()
-    return await serialize_posts_with_flags(db, posts, current_user)
+    decoded = decode_cursor(cursor)
+    if decoded:
+        created_at, item_id = decoded
+        query = query.where(
+            (Post.created_at < created_at)
+            | ((Post.created_at == created_at) & (Post.id < item_id))
+        )
+    result = await db.execute(query.order_by(Post.created_at.desc(), Post.id.desc()).limit(limit + 1))
+    rows = list(result.scalars().all())
+    has_more = len(rows) > limit
+    posts = rows[:limit]
+    return Page(
+        items=await serialize_posts_with_flags(db, posts, current_user),
+        next_cursor=encode_cursor(posts[-1].created_at, posts[-1].id) if has_more and posts else None,
+    )
+
+
+@router.post("/me/deletion", status_code=204)
+async def delete_my_account(
+    data: PasswordConfirmation,
+    request: Request,
+    response: Response,
+    access_cookie: Optional[str] = Cookie(default=None, alias=settings.ACCESS_COOKIE_NAME),
+    refresh_cookie: Optional[str] = Cookie(default=None, alias=settings.REFRESH_COOKIE_NAME),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    await enforce_rate_limit(
+        request,
+        scope="auth:account-deletion",
+        key=str(current_user.id),
+        limit=3,
+        window_seconds=60 * 60,
+        fail_closed=True,
+    )
+    locked_result = await db.execute(select(User).where(User.id == current_user.id).with_for_update())
+    user = locked_result.scalar_one()
+    if not verify_password(data.password, user.hashed_password):
+        raise HTTPException(status_code=403, detail="Password confirmation failed")
+
+    reputation_losses = await db.execute(
+        select(Post.author_id, func.count(PostLike.id))
+        .join(Post, Post.id == PostLike.post_id)
+        .where(PostLike.user_id == user.id, Post.author_id != user.id)
+        .group_by(Post.author_id)
+    )
+    for author_id, count in reputation_losses.all():
+        author_result = await db.execute(select(User).where(User.id == author_id).with_for_update())
+        author = author_result.scalar_one_or_none()
+        if author:
+            author.reputation = max(author.reputation - 2 * int(count), 0)
+
+    room_ids = list(
+        (
+            await db.execute(select(ChatRoomMember.room_id).where(ChatRoomMember.user_id == user.id))
+        ).scalars().all()
+    )
+    if user.avatar_media_id:
+        avatar_result = await db.execute(select(MediaObject).where(MediaObject.id == user.avatar_media_id))
+        mark_media_delete_pending(avatar_result.scalar_one_or_none())
+    await db.execute(delete(PostLike).where(PostLike.user_id == user.id))
+    await db.execute(delete(Notification).where(Notification.user_id == user.id))
+    await db.execute(delete(ChatRoomMember).where(ChatRoomMember.user_id == user.id))
+    await db.execute(delete(CollabSessionParticipant).where(CollabSessionParticipant.user_id == user.id))
+    await db.execute(delete(CollabSession).where(CollabSession.owner_id == user.id))
+    await db.flush()
+    for room_id in room_ids:
+        member_exists = await db.execute(
+            select(ChatRoomMember.id).where(ChatRoomMember.room_id == room_id).limit(1)
+        )
+        if member_exists.scalar_one_or_none() is None:
+            room_result = await db.execute(select(ChatRoom).where(ChatRoom.id == room_id))
+            room = room_result.scalar_one_or_none()
+            if room:
+                await db.delete(room)
+
+    suffix = f"{user.id}-{uuid4().hex[:12]}"
+    user.username = f"deleted-{suffix}"
+    user.email = f"deleted-{suffix}@invalid.local"
+    user.display_name = "Deleted user"
+    user.bio = None
+    user.avatar_media_id = None
+    user.is_active = False
+    user.is_admin = False
+    user.is_verified = False
+    user.deleted_at = datetime.now(timezone.utc)
+    db.add(user)
+    await db.commit()
+    try:
+        await _revoke_cookie_token_if_present(request, access_cookie, expected_type="access")
+        await _revoke_cookie_token_if_present(request, refresh_cookie, expected_type="refresh")
+    except HTTPException:
+        logger.warning("Account deleted but token revocation was unavailable user_id=%s", user.id)
+    clear_auth_cookies(response)
+    try:
+        await request.app.state.realtime.publish(
+            {"type": "control", "action": "delete", "user_id": user.id}
+        )
+    except RealtimeUnavailable:
+        logger.warning("Failed to publish account deletion control event user_id=%s", user.id)
