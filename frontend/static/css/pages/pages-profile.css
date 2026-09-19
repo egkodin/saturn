@@ -53,10 +53,14 @@
   }
   .profile-stats {
     display:grid;
-    grid-template-columns:repeat(3, minmax(0, 1fr));
+    grid-template-columns:repeat(2, minmax(0, 1fr));
     gap:.75rem;
   }
   .profile-stat {
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    min-height:7.5rem;
     padding:1rem;
     border-radius:22px;
     border:1px solid rgba(255,255,255,.06);
@@ -77,6 +81,8 @@
     font-weight:600;
     letter-spacing:.04em;
     text-transform:uppercase;
+    line-height:1.25;
+    white-space:nowrap;
   }
   .profile-edit { display:grid; gap:1rem; }
   .profile-danger-zone {
@@ -109,6 +115,7 @@
     border:1px solid rgba(255,255,255,.06);
     background:rgba(255,255,255,.02);
   }
+  .avatar-row .btn-sm { flex-shrink:0; }
   .avatar-row strong {
     display:block;
     font-family:var(--ff-sans);

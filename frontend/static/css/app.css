@@ -261,9 +261,15 @@ button { min-width: 44px; }
 
 /* ── Buttons ── */
 .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--ff-sans); font-size: .65rem;
   font-weight: 700;
   letter-spacing: .07em; text-transform: uppercase;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
   color: var(--muted); background: rgba(255,255,255,.03);
   border: 1px solid var(--border); padding: .6rem 1rem;
   cursor: pointer; text-decoration: none;
@@ -271,9 +277,15 @@ button { min-width: 44px; }
 }
 .btn-sm:hover { color: var(--txt); border-color: var(--brite); transform: translateY(-1px); }
 .btn-primary-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--ff-sans); font-size: .65rem;
   font-weight: 800;
   letter-spacing: .07em; text-transform: uppercase;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
   color: #0b0e14; background: linear-gradient(135deg, var(--gold) 0%, var(--gold-lt) 100%);
   border: none; padding: .45rem 1rem;
   cursor: pointer; text-decoration: none;
